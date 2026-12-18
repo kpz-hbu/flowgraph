@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, watch, type FSWatcher } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import { checkText, type Diagnostic, type SourceGraph } from '@flowgraph/core';
 import { register, UsageError, type Args } from './main.ts';
@@ -83,7 +83,17 @@ export function watchPaths(store: Store, paths: string[]): FSWatcher[] {
   const ws: FSWatcher[] = [];
   for (const p of paths) {
     const abs = resolve(p);
-    if (!existsSync(abs)) continue;
+    if (!existsSync(abs)) {
+      // not written yet: an agent starts serve before it writes parts/ and graph.yaml, so watch the nearest folder that exists
+      let base = dirname(abs);
+      while (!existsSync(base)) base = dirname(base);
+      ws.push(watch(base, { recursive: true }, (_ev, name) => {
+        if (!name) return;
+        const full = join(base, name.toString());
+        if ((full === abs || full.startsWith(abs + sep)) && GRAPH_EXT.has(extname(full).toLowerCase())) later(full);
+      }));
+      continue;
+    }
     if (statSync(abs).isDirectory()) {
       for (const f of graphFiles(abs)) store.loadFile(f);
       ws.push(watch(abs, { recursive: true }, (_ev, name) => {
@@ -192,7 +202,7 @@ register('serve', {
     // --allow-remote is accepted for forward compatibility; serve never fetches remote URLs.
     const store = new Store(process.cwd());
     const watchers = watchPaths(store, a._);
-    for (const p of a._) if (!existsSync(p)) process.stderr.write(`warning: ${p} does not exist\n`);
+    for (const p of a._) if (!existsSync(p)) process.stderr.write(`${p} does not exist yet; it is shown as soon as it is written\n`);
     const s = await startServer(store, { host, port });
     const shown = host.includes(':') ? `[${host}]` : host;
     const url = `http://${shown}:${s.port}/`;

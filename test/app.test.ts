@@ -1,7 +1,7 @@
 // Renderer behaviour beyond criteria 6 to 10: render --png, serve security and API, deep links, keyboard,
 // the mobile drawer, and dropping or pasting a graph into serve.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import type { Browser, Page } from 'playwright';
 import { PNG } from 'pngjs';
@@ -249,5 +249,33 @@ describe('drop and paste', () => {
     await v.page.waitForSelector('#report:not([hidden])');
     expect(await v.page.locator('#report').textContent()).toContain('unknown-node');
     await v.page.close();
+  });
+});
+
+describe('live graph', () => {
+  it('serve parts/ graph.yaml started before either exists shows each file as it is written, and reloads on save', async () => {
+    const dir = tmp + 'live/';
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir);
+    const live = await serve(['parts/', 'graph.yaml'], dir);
+    try {
+      expect(live.graphs).toEqual([]);
+      const v = await offlinePage(b, { allow: live.url });
+      await v.page.goto(live.url);
+      await v.page.waitForSelector('#empty');
+      // the agent writes its first partial file
+      mkdirSync(dir + 'parts');
+      writeFileSync(dir + 'parts/checkout.part.yaml', readFileSync(root + 'fixtures/merge/checkout.part.yaml'));
+      await v.page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Shop data flow', undefined, { timeout: 5000 });
+      expect(new URL(v.page.url()).pathname).toBe('/g/parts-checkout-part');
+      // a second step saves the file again
+      writeFileSync(dir + 'parts/checkout.part.yaml', readFileSync(root + 'fixtures/merge/checkout.part.yaml', 'utf8').replace('title: Shop data flow', 'title: Shop data flow, step 2'));
+      await v.page.waitForFunction(() => document.querySelector('h1')?.textContent === 'Shop data flow, step 2', undefined, { timeout: 5000 });
+      // the merged graph appears in the switcher
+      writeFileSync(dir + 'graph.yaml', shop);
+      await expect.poll(async () => (await (await fetch(live.url + 'api/graphs')).json()).map((g: { source: string }) => g.source).sort(), { timeout: 5000 }).toEqual(['graph.yaml', 'parts/checkout.part.yaml']);
+      await expect.poll(() => v.page.locator('#graphs option').allTextContents(), { timeout: 5000 }).toContain('Shop order pipeline');
+      expect(v.errors).toEqual([]);
+    } finally { await live.stop(); }
   });
 });

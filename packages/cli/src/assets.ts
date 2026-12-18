@@ -28,8 +28,11 @@ export function fontCss(): string {
     `@font-face{font-family:Inter;font-style:normal;font-weight:${w};font-display:block;src:url(data:font/woff2;base64,${readFileSync(join(ROOT, `assets/fonts/inter-${w}.woff2`)).toString('base64')}) format("woff2")}`).join('');
 }
 export const themeCss = (path?: string) => path ? readFileSync(path, 'utf8') : read('themes/default.css');
-export const diagramCss = () => read('packages/runtime/src/diagram.css');
-export const pageCss = () => read('packages/runtime/src/page.css');
+/** From a clone the runtime is read from its sources; the installed package ships it built in dist/runtime/. */
+const SOURCES = existsSync(join(ROOT, 'packages/runtime/src/static.ts'));
+const runtimeFile = (name: string) => (SOURCES ? `packages/runtime/src/${name}` : `dist/runtime/${name}`);
+export const diagramCss = () => read(runtimeFile('diagram.css'));
+export const pageCss = () => read(runtimeFile('page.css'));
 
 export function awsIcons(): IconPack { return JSON.parse(read('icons/aws/icons.json')) as IconPack; }
 
@@ -62,12 +65,13 @@ export function sanitizeSvg(body: string): string {
 }
 
 /** Bundles the runtime with esbuild when dist/ is missing or older than the sources. */
-export async function buildRuntime(opts: { force?: boolean } = {}): Promise<{ static: string; app: string }> {
-  const dist = join(ROOT, 'packages/runtime/dist');
+export async function buildRuntime(opts: { force?: boolean; dist?: string } = {}): Promise<{ static: string; app: string }> {
+  if (!SOURCES) return { static: read('dist/runtime/static.js'), app: read('dist/runtime/app.js') };
+  const dist = opts.dist ?? join(ROOT, 'packages/runtime/dist');
   const files = { static: join(dist, 'static.js'), app: join(dist, 'app.js') };
   const srcDir = join(ROOT, 'packages/runtime/src');
   const fresh = !opts.force && existsSync(files.static) && existsSync(files.app) && (!existsSync(srcDir) || newest([srcDir, join(ROOT, 'packages/core/src')]) <= Math.min(statSync(files.static).mtimeMs, statSync(files.app).mtimeMs));
-  if (!fresh && existsSync(srcDir)) {
+  if (!fresh) {
     let esbuild: typeof import('esbuild');
     try { esbuild = await import('esbuild'); } catch { throw new Error('the viewer runtime is not built and esbuild is not installed; run npm install in the flowgraph folder'); }
     for (const [name, out] of Object.entries(files)) {

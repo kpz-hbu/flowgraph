@@ -5,3 +5,4 @@ test-results/
 test/.tmp/
 private/
 packages/runtime/dist/
+dist/

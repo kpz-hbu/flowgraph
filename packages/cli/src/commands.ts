@@ -83,3 +83,4 @@ register('render', {
 
 await import('./serve.ts');
 await import('./extract.ts');
+await import('./skill.ts');

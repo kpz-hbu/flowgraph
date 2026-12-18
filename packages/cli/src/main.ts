@@ -2,6 +2,10 @@
 // flowgraph CLI: renderer commands (check, build, serve, render) and the extractor tools.
 import { readFileSync } from 'node:fs';
 import { checkText } from '@flowgraph/core';
+import pkg from '../package.json' with { type: 'json' };
+
+/** Recorded in meta.extraction.tools. */
+export const VERSION: string = pkg.version;
 
 export interface Args { _: string[]; flags: Record<string, string | boolean | string[]> }
 
@@ -50,9 +54,10 @@ register('check', {
 export async function main(argv: string[]): Promise<number> {
   await import('./commands.ts');
   const [name, ...rest] = argv;
+  if (name === '--version' || name === 'version') { process.stdout.write(JSON.stringify({ flowgraph: VERSION }) + '\n'); return 0; }
   const c = name ? commands[name] : undefined;
   if (!c) {
-    const help = Object.values(commands).map(c => '  flowgraph ' + c.usage).join('\n');
+    const help = [...Object.values(commands).map(c => '  flowgraph ' + c.usage), '  flowgraph --version'].join('\n');
     process.stderr.write(`usage:\n${help}\n`);
     return name && name !== 'help' && name !== '--help' ? 2 : 0;
   }
@@ -65,6 +70,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('/main.ts')) {
+// run directly from source (node packages/cli/src/main.ts); the installed CLI starts from bin.ts
+if (/[\\/]main\.ts$/.test(process.argv[1] ?? '')) {
   main(process.argv.slice(2)).then(code => { process.exitCode = code; });
 }

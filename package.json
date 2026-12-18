@@ -1,7 +1,21 @@
 {
-  "name": "flowgraph-monorepo",
+  "name": "flowgraph",
+  "version": "1.0.0",
+  "description": "Turn a data flow graph file into an interactive diagram, and extract one from CloudFormation and SAM templates.",
   "private": true,
   "type": "module",
+  "bin": {
+    "flowgraph": "dist/flowgraph.js"
+  },
+  "files": [
+    "dist/",
+    "schema/",
+    "themes/",
+    "icons/",
+    "assets/",
+    "skill/",
+    "README.md"
+  ],
   "workspaces": [
     "packages/*"
   ],
@@ -14,7 +28,14 @@
     "test": "vitest run",
     "test:browser": "vitest run --project browser",
     "build:runtime": "node scripts/build-runtime.ts",
-    "prepare": "node scripts/build-runtime.ts"
+    "prepare": "node scripts/build-dist.ts",
+    "build": "node scripts/build-dist.ts"
+  },
+  "dependencies": {
+    "elkjs": "0.9.3"
+  },
+  "optionalDependencies": {
+    "playwright": "1.66"
   },
   "devDependencies": {
     "@fontsource/inter": "^5.3.2",
@@ -25,7 +46,6 @@
     "fontkit": "^3.1.1",
     "inter-ui": "^4.1.1",
     "pixelmatch": "^7.2.0",
-    "playwright": "1.66",
     "pngjs": "^7.0.0",
     "subset-font": "^2.10.0",
     "typescript": "^7.1.2",
