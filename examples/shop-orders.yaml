@@ -1,0 +1,143 @@
+# yaml-language-server: $schema=../schema/flowgraph.schema.json
+# A fictional online shop. It uses every journey rule at least once; the comments say what the transform draws.
+schema: flowgraph/v1
+meta:
+  title: Shop order pipeline
+  description: A fictional order pipeline, from checkout to shipping and invoicing. Click a component to trace what feeds it and what it triggers.
+  source: Hand-written example
+  as_of: 2026-12-18
+  notes:
+    - The payment provider and the carrier are outside the system.
+    - Every component and name in this file is made up.
+icons: aws
+
+types:
+  lambda:     {label: Lambda, icon: lambda, color: t-lambda, role: compute}
+  state_machine: {label: Step Function, icon: sfn, color: t-sf, role: compute}
+  queue:      {label: SQS queue, icon: sqs, color: t-sqs, role: queue}
+  dlq:        {label: DLQ, icon: sqs, color: t-dlq, role: dead_letter, attach: owner, cross_group: link}
+  bus:        {label: EventBridge bus, icon: eb, color: t-bus, role: bus}
+  table:      {label: DynamoDB table, short: Table, icon: ddb, color: t-ddb, role: store, copy: per_use}
+  bucket:     {label: S3 bucket, short: Bucket, icon: s3, color: t-s3, role: store, copy: per_use}
+  api:        {label: API, icon: apigw, color: t-api, role: compute}
+  topic:      {label: SNS topic, icon: sns, color: {light: "#fdeef6", dark: "#331a29"}, role: bus}
+  external:   {label: External, icon: ext, color: t-ext, role: external}
+
+kinds:
+  api_call:     {label: Invoke / API call, color: k6, description: Direct invoke or HTTP call.}
+  stream:       {label: DynamoDB stream, color: k4, triggers: true, description: Event source mapping on a table stream.}
+  event:        {label: EventBridge event, color: k3, triggers: true, description: PutEvents and a rule on a bus.}
+  message:      {label: SQS message, color: k2, triggers: true, description: A message sent to or consumed from a queue.}
+  object_event: {label: S3 event, color: k1, triggers: true, description: An S3 notification on a new object.}
+  failure:      {label: Failure → DLQ, color: k5, line: dashed, failure: true, cross_group: link, description: Failed invocations go to the DLQ.}
+  read_write:   {label: Data read / write, color: k7, line: dotted, description: A read or write that does not trigger anything.}
+
+groups:
+  - {id: main, title: "Main journey: from checkout to delivery", short: main journey, arrange: stack}
+  - {id: side, title: Other entry points, short: other entry points, arrange: row}
+  - {id: err, title: Errors & alerts, short: errors, arrange: row}
+  - {id: ops, title: Ops tools, short: ops tools, arrange: row}
+group_rules:
+  - {when: {area: ops}, group: ops}
+  - {when: {area: alerts}, group: err}
+  - {group: main}
+
+view:
+  edge_labels:
+    default: short
+    modes:
+      - id: short
+        title: Status only
+        parts:
+          - {attr: status, join: " | "}
+          - {attr: prefix, join: " ", suffix: " new", kinds: [object_event]}
+      - {id: all, title: All, parts: [{field: label}]}
+      - {id: none, title: None, parts: []}
+  quick_filters:
+    - {id: dlq, title: DLQs, when: {type: dlq}}
+    - {id: store, title: Tables & buckets, when: {role: store}}
+    - {id: err, title: Errors & alerts, when: {area: alerts}}
+    - {id: ops, title: Ops tools, when: {area: ops}}
+  stats:
+    - {type: lambda, label: Lambdas}
+    - {type: dlq, label: DLQs}
+
+nodes:
+  - {id: customer, type: external, name: Customer – web shop, icon: client, tags: {area: checkout}}
+  - {id: checkout_api, type: api, name: Checkout API (HTTP API), tags: {area: checkout, repo: shop-checkout}}
+  - {id: place_order, type: lambda, name: PlaceOrderFunction, description: Validates the basket and creates the order, tags: {area: checkout, repo: shop-checkout}}
+  - {id: dlq_place_order, type: dlq, name: shop-dlq-place-order}
+  - {id: orders, type: table, name: shop-orders, description: "PK OrderId · stream NEW_AND_OLD", tags: {area: checkout}}
+  - {id: order_router, type: lambda, name: OrderRouterFunction, tags: {area: checkout, repo: shop-orders}}
+  - {id: dlq_order_router, type: dlq, name: shop-dlq-order-router}
+  - {id: payment_q, type: queue, name: shop-payment-queue, tags: {area: payment}}
+  - {id: take_payment, type: lambda, name: TakePaymentFunction, tags: {area: payment, repo: shop-payment}}
+  - {id: dlq_take_payment, type: dlq, name: shop-dlq-take-payment}
+  - {id: psp, type: external, name: Payment provider, tags: {area: payment}}
+  - {id: shop_bus, type: bus, name: "shop-<env> bus", split_by: channel, description: One bus; drawn once per event type, tags: {area: payment}}
+  - {id: fulfil_sm, type: state_machine, name: Fulfilment SM, tags: {area: fulfilment, repo: shop-fulfilment}}
+  - {id: stock, type: table, name: shop-stock, tags: {area: fulfilment}}
+  - {id: labels, type: bucket, name: "shop-labels-<acct>", tags: {area: fulfilment}}
+  - {id: label_printer, type: lambda, name: LabelPrinterFunction, tags: {area: fulfilment, repo: shop-fulfilment}}
+  - {id: dlq_label_printer, type: dlq, name: shop-dlq-label-printer}
+  - {id: carrier, type: external, name: Carrier API, tags: {area: fulfilment}}
+  - {id: invoicer, type: lambda, name: InvoiceFunction, tags: {area: fulfilment, repo: shop-billing}}
+  - {id: dlq_invoicer, type: dlq, name: shop-dlq-invoice}
+  - {id: email, type: external, name: Email service, copy: per_use, tags: {area: fulfilment}}
+  - {id: refund_api, type: api, name: Refund API, group: side, tags: {area: support}}
+  - {id: refund, type: lambda, name: RefundFunction, group: side, tags: {area: support, repo: shop-payment}}
+  - {id: dlq_refund, type: dlq, name: shop-dlq-refund}
+  - {id: alerts_topic, type: topic, name: shop-alerts, tags: {area: alerts}}
+  - {id: dlq_watcher, type: lambda, name: DlqWatcherFunction, description: Reads every DLQ and raises an alert, tags: {area: alerts, repo: shop-ops}}
+  - {id: pager, type: external, name: On-call pager, tags: {area: alerts}}
+  - {id: replay, type: lambda, name: ReplayOrdersFunction, tags: {area: ops, repo: shop-ops}}
+  - {id: nightly, type: state_machine, name: Nightly stock check SM, tags: {area: ops, repo: shop-ops}}
+
+edges:
+  - {from: customer, to: checkout_api, kind: api_call, label: HTTPS POST /orders}
+  - {from: checkout_api, to: place_order, kind: api_call, label: proxy invoke}
+  # tag under PlaceOrderFunction (attach: owner)
+  - {from: place_order, to: dlq_place_order, kind: failure, label: on failure}
+  # stays on the shared table: this write starts the stream below
+  - {from: place_order, to: orders, kind: read_write, label: put order (INSERT), spine: true, attrs: {status: [new]}}
+  # an outgoing trigger from a store stays on the shared node without a flag
+  - {from: orders, to: order_router, kind: stream, label: "stream INSERT, status = new"}
+  - {from: order_router, to: dlq_order_router, kind: failure, label: on failure}
+  - {from: order_router, to: payment_q, kind: message, label: send payment request}
+  # a read becomes the chip "Table · shop-stock" under the router
+  - {from: order_router, to: stock, kind: read_write, label: reserve stock}
+  - {from: payment_q, to: take_payment, kind: message, label: consume}
+  - {from: take_payment, to: dlq_take_payment, kind: failure, label: on failure}
+  - {from: take_payment, to: psp, kind: api_call, label: charge card}
+  - {from: take_payment, to: orders, kind: read_write, label: set status paid, attrs: {status: [paid]}}
+  # both edges land on one split copy, shop_bus~paid
+  - {from: take_payment, to: shop_bus, kind: event, channel: paid, label: "PutEvents order.paid"}
+  - {from: shop_bus, to: fulfil_sm, kind: event, channel: paid, label: "order.paid → start fulfilment", attrs: {status: [paid]}}
+  - {from: fulfil_sm, to: stock, kind: read_write, label: decrement stock}
+  - {from: fulfil_sm, to: labels, kind: read_write, label: write label PDF, spine: true, attrs: {prefix: [labels/]}}
+  - {from: labels, to: label_printer, kind: object_event, label: "new object under labels/", attrs: {prefix: [labels/]}}
+  - {from: label_printer, to: dlq_label_printer, kind: failure, label: on failure}
+  - {from: label_printer, to: carrier, kind: api_call, label: book pickup}
+  - {from: fulfil_sm, to: shop_bus, kind: event, channel: shipped, label: "PutEvents order.shipped"}
+  - {from: shop_bus, to: invoicer, kind: event, channel: shipped, label: "order.shipped", attrs: {status: [shipped]}}
+  - {from: invoicer, to: dlq_invoicer, kind: failure, label: on failure}
+  - {from: invoicer, to: orders, kind: read_write, label: set status invoiced, attrs: {status: [invoiced]}}
+  # an external sink copied per use: one chip under each sender
+  - {from: invoicer, to: email, kind: api_call, label: send invoice}
+  - {from: take_payment, to: email, kind: api_call, label: send receipt}
+  # another entry point; its edge into the main journey becomes a reference copy
+  - {from: refund_api, to: refund, kind: api_call, label: proxy invoke}
+  - {from: refund, to: dlq_refund, kind: failure, label: on failure}
+  - {from: refund, to: psp, kind: api_call, label: refund card}
+  - {from: refund, to: orders, kind: read_write, label: set status refunded, attrs: {status: [refunded]}}
+  # dlqs link across groups (cross_group: link), drawn as curves when highlighted
+  - {from: dlq_place_order, to: dlq_watcher, kind: message, label: poll}
+  - {from: dlq_take_payment, to: dlq_watcher, kind: message, label: poll}
+  - {from: dlq_invoicer, to: dlq_watcher, kind: message, label: poll}
+  - {from: dlq_watcher, to: alerts_topic, kind: api_call, label: publish alert}
+  - {from: alerts_topic, to: pager, kind: message, label: subscription}
+  - {from: replay, to: orders, kind: read_write, label: scan stuck orders}
+  - {from: replay, to: payment_q, kind: message, label: re-send payment request}
+  - {from: nightly, to: stock, kind: read_write, label: full stock scan}
+  - {from: nightly, to: shop_bus, kind: event, channel: stock, label: "PutEvents stock.low"}
+  - {from: shop_bus, to: order_router, kind: event, channel: stock, label: "stock.low → hold orders"}

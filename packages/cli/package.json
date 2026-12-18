@@ -1,0 +1,16 @@
+{
+  "name": "@flowgraph/cli",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "flowgraph": "./src/main.ts"
+  },
+  "dependencies": {
+    "@flowgraph/core": "1.0.0",
+    "@flowgraph/runtime": "1.0.0"
+  }
+}

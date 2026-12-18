@@ -1,0 +1,16 @@
+# expect: no-group 14:5
+schema: flowgraph/v1
+types:
+  lambda: {label: Lambda}
+kinds:
+  call: {label: Call}
+groups:
+  - {id: main, title: Main}
+  - {id: err, title: Errors}
+group_rules:
+  - {when: {stage: errors}, group: err}
+nodes:
+  - {id: a, type: lambda, name: A, tags: {stage: errors}}
+  - {id: b, type: lambda, name: B}
+edges:
+  - {from: a, to: b, kind: call}

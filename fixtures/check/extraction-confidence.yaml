@@ -1,0 +1,25 @@
+# expect: extraction-confidence 25:5
+schema: flowgraph/v1
+types:
+  lambda: {label: Lambda}
+  table: {label: Table, role: store, copy: per_use}
+  dlq: {label: DLQ, role: dead_letter, attach: owner}
+  bus: {label: Bus}
+kinds:
+  call: {label: Call}
+  stream: {label: Stream, triggers: true}
+  fail: {label: Failure, failure: true}
+groups:
+  - {id: main, title: Main}
+group_rules:
+  - {group: main}
+meta:
+  extraction:
+    targets: [{repo: app, commit: abc1234}]
+    tools: {flowgraph: 1.0.0}
+    coverage: {resources_seen: 2, resources_mapped: 2, gaps: 0}
+nodes:
+  - {id: a, type: lambda, name: A, key: "aws:lambda:function:a", resource: {provider: aws, type: "AWS::Lambda::Function", logical_id: A}, evidence: [{repo: app, path: template.yaml, line: 3, source: template}]}
+  - {id: b, type: lambda, name: B, key: "aws:lambda:function:b", resource: {provider: aws, type: "AWS::Lambda::Function", logical_id: A}, evidence: [{repo: app, path: template.yaml, line: 3, source: template}]}
+edges:
+  - {from: a, to: b, kind: call, evidence: [{repo: app, path: template.yaml, line: 3, source: template}]}

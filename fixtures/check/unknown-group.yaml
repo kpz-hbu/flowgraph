@@ -1,0 +1,20 @@
+# expect: unknown-group 17:43
+schema: flowgraph/v1
+types:
+  lambda: {label: Lambda}
+  table: {label: Table, role: store, copy: per_use}
+  dlq: {label: DLQ, role: dead_letter, attach: owner}
+  bus: {label: Bus}
+kinds:
+  call: {label: Call}
+  stream: {label: Stream, triggers: true}
+  fail: {label: Failure, failure: true}
+groups:
+  - {id: main, title: Main}
+group_rules:
+  - {group: main}
+nodes:
+  - {id: a, type: lambda, name: A, group: side}
+  - {id: b, type: lambda, name: B}
+edges:
+  - {from: a, to: b, kind: call}

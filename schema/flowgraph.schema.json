@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flowgraph.local/schema/flowgraph.schema.json",
+  "title": "flowgraph/v1",
+  "description": "One data flow graph: components (nodes), connections (edges) and the per-type rules that shape the Data journey view.",
+  "type": "object",
+  "required": ["schema", "types", "kinds", "groups", "nodes", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "flowgraph/v1" },
+    "meta": { "$ref": "#/$defs/meta" },
+    "icons": {
+      "description": "'aws' for the bundled AWS pack, or a path (relative to this file) to an SVG sprite of <symbol id=...> elements.",
+      "type": "string",
+      "minLength": 1
+    },
+    "types": {
+      "description": "Node types. Every node names one.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/type" }
+    },
+    "kinds": {
+      "description": "Edge kinds. Every edge names one.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/kind" }
+    },
+    "groups": {
+      "description": "Sections, in page order. The first group is the primary group (the main journey).",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/group" }
+    },
+    "group_rules": {
+      "description": "First match wins; nodes[].group overrides.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/group_rule" }
+    },
+    "view": { "$ref": "#/$defs/view" },
+    "layout": { "$ref": "#/$defs/layout" },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/edge" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9_]+$", "maxLength": 128 },
+    "text": { "type": "string", "maxLength": 4000 },
+    "color": {
+      "description": "A theme token (for example t-ddb or k4), or explicit light and dark colours.",
+      "oneOf": [
+        { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+        {
+          "type": "object",
+          "required": ["light", "dark"],
+          "additionalProperties": false,
+          "properties": {
+            "light": { "$ref": "#/$defs/hex" },
+            "dark": { "$ref": "#/$defs/hex" }
+          }
+        }
+      ]
+    },
+    "hex": { "type": "string", "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$" },
+    "cross_group": { "enum": ["ref", "link", "hide"] },
+    "type": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "short": { "description": "Chip prefix, as in 'Table · name'. Defaults to label.", "type": "string", "maxLength": 40 },
+        "description": { "$ref": "#/$defs/text" },
+        "icon": { "description": "Id in the icon pack.", "type": "string", "pattern": "^[a-z0-9_-]+$" },
+        "color": { "$ref": "#/$defs/color" },
+        "role": { "enum": ["compute", "store", "queue", "bus", "dead_letter", "external"] },
+        "copy": { "enum": ["single", "per_use"], "default": "single" },
+        "attach": { "enum": ["none", "owner"], "default": "none" },
+        "cross_group": { "$ref": "#/$defs/cross_group" }
+      }
+    },
+    "kind": {
+      "type": "object",
+      "required": ["label"],
+      "additionalProperties": false,
+      "properties": {
+        "label": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "$ref": "#/$defs/text" },
+        "line": { "enum": ["solid", "dashed", "dotted"], "default": "solid" },
+        "color": { "$ref": "#/$defs/color" },
+        "triggers": { "description": "The target runs because of this edge.", "type": "boolean", "default": false },
+        "failure": { "description": "A failure route, such as failure_to_dlq.", "type": "boolean", "default": false },
+        "cross_group": { "$ref": "#/$defs/cross_group" }
+      }
+    },
+    "group": {
+      "type": "object",
+      "required": ["id", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "short": { "description": "Used in reference copies: 'in <short> ↗'. Defaults to the title.", "type": "string", "maxLength": 80 },
+        "arrange": {
+          "description": "stack: the section takes its own row. row: it shares a row with the neighbouring row sections and wraps when the row would be wider than the widest section so far.",
+          "enum": ["stack", "row"]
+        }
+      }
+    },
+    "when": {
+      "description": "All keys must match. type, role and group match the node's type, its type's role and its group; any other key matches nodes[].tags. A list matches any of its values.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+        ]
+      }
+    },
+    "group_rule": {
+      "type": "object",
+      "required": ["group"],
+      "additionalProperties": false,
+      "properties": {
+        "when": { "$ref": "#/$defs/when" },
+        "group": { "$ref": "#/$defs/id" }
+      }
+    },
+    "view": {
+      "description": "Viewer settings. All optional.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edge_labels": {
+          "type": "object",
+          "required": ["modes"],
+          "additionalProperties": false,
+          "properties": {
+            "default": { "$ref": "#/$defs/id" },
+            "modes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["id", "title", "parts"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "$ref": "#/$defs/id" },
+                  "title": { "type": "string", "maxLength": 80 },
+                  "parts": {
+                    "description": "Tried in order; the first part that gives text is the label. An empty list hides labels.",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "field": { "enum": ["label"] },
+                        "attr": { "type": "string", "pattern": "^[A-Za-z0-9_.-]+$" },
+                        "join": { "type": "string", "maxLength": 10 },
+                        "prefix": { "type": "string", "maxLength": 40 },
+                        "suffix": { "type": "string", "maxLength": 40 },
+                        "kinds": { "type": "array", "items": { "$ref": "#/$defs/id" } }
+                      },
+                      "oneOf": [{ "required": ["field"] }, { "required": ["attr"] }]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "quick_filters": {
+          "description": "Short 'Show' checkboxes in the toolbar. Unchecking one hides the matching nodes.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "when"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "title": { "type": "string", "maxLength": 80 },
+              "when": { "$ref": "#/$defs/when" }
+            }
+          }
+        },
+        "stats": {
+          "description": "Counters in the header, after components and connections.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "label"],
+            "additionalProperties": false,
+            "properties": { "type": { "$ref": "#/$defs/id" }, "label": { "type": "string", "maxLength": 40 } }
+          }
+        }
+      }
+    },
+    "layout": {
+      "description": "ELK layered options. elk applies to every group; elk_row adds options for groups with arrange: row.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "elk": { "type": "object", "additionalProperties": { "type": "string" } },
+        "elk_row": { "type": "object", "additionalProperties": { "type": "string" } }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["repo", "path", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string", "minLength": 1 },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "path": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 },
+        "source": { "enum": ["template", "code", "config", "docs"] },
+        "quote": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["id", "type", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "type": { "$ref": "#/$defs/id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "description": { "$ref": "#/$defs/text" },
+        "tags": {
+          "description": "Free key/values for search, filters and rules.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z0-9_.-]+$" },
+          "additionalProperties": { "type": "string", "maxLength": 400 }
+        },
+        "group": { "$ref": "#/$defs/id" },
+        "icon": { "type": "string", "pattern": "^[a-z0-9_-]+$" },
+        "copy": { "enum": ["single", "per_use"] },
+        "split_by": { "enum": ["channel"] },
+        "key": { "description": "Provider-wide identity used by merge, e.g. aws:dynamodb:table:name.", "type": "string", "minLength": 1 },
+        "resource": {
+          "type": "object",
+          "required": ["provider", "type"],
+          "additionalProperties": false,
+          "properties": {
+            "provider": { "type": "string" },
+            "type": { "type": "string" },
+            "stack": { "type": "string" },
+            "logical_id": { "type": "string" },
+            "physical_name": { "type": "string" }
+          }
+        },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } },
+        "subflow": { "description": "Reserved: internal steps, such as a state machine's states. Not rendered." }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["from", "to", "kind"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "description": "Reserved: stable edge id. Not rendered.", "$ref": "#/$defs/id" },
+        "from": { "$ref": "#/$defs/id" },
+        "to": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/id" },
+        "label": { "type": "string", "maxLength": 400 },
+        "spine": { "description": "Attach to the shared node, not a per-use copy.", "type": "boolean" },
+        "channel": { "description": "Read by split_by: channel.", "$ref": "#/$defs/id" },
+        "cross_group": { "$ref": "#/$defs/cross_group" },
+        "attrs": {
+          "description": "Shown in the drawer.",
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z0-9_.-]+$" },
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "maxLength": 400 },
+              { "type": "array", "items": { "type": "string", "maxLength": 400 } }
+            ]
+          }
+        },
+        "confidence": { "enum": ["declared", "inferred", "assumed"] },
+        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } }
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "$ref": "#/$defs/text" },
+        "source": { "$ref": "#/$defs/text" },
+        "as_of": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notes": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "part": { "description": "A partial graph, one per repository, joined by merge.", "type": "boolean" },
+        "assumptions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text", "affects"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+              "text": { "$ref": "#/$defs/text" },
+              "affects": {
+                "description": "Edge keys 'from>to' (or edge ids) and node ids.",
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "extraction": {
+          "type": "object",
+          "required": ["targets", "tools", "coverage"],
+          "additionalProperties": false,
+          "properties": {
+            "targets": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["repo", "commit"],
+                "additionalProperties": false,
+                "properties": {
+                  "repo": { "type": "string", "minLength": 1 },
+                  "ref": { "type": "string" },
+                  "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+                  "url": { "description": "Web URL of the repository; evidence becomes file and line links.", "type": "string", "pattern": "^https://" },
+                  "include": { "type": "array", "items": { "type": "string" } },
+                  "exclude": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            },
+            "tools": { "type": "object", "additionalProperties": { "type": "string" } },
+            "time": { "type": "string" },
+            "coverage": {
+              "type": "object",
+              "required": ["resources_seen", "resources_mapped", "gaps"],
+              "additionalProperties": false,
+              "properties": {
+                "resources_seen": { "type": "integer", "minimum": 0 },
+                "resources_mapped": { "type": "integer", "minimum": 0 },
+                "gaps": { "type": "integer", "minimum": 0 }
+              }
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["text"],
+                "additionalProperties": false,
+                "properties": {
+                  "repo": { "type": "string" },
+                  "path": { "type": "string" },
+                  "resource": { "type": "string" },
+                  "text": { "$ref": "#/$defs/text" }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

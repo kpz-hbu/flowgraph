@@ -1,0 +1,12 @@
+/* flowgraph default theme: colour tokens, light and dark. Types and kinds name these tokens in their color field. */
+:root, .fg {
+  --bg: light-dark(#ffffff, #0d0e18); --ink: light-dark(#14110f, #ecebf2); --mute: light-dark(#5d6068, #9a9cab);
+  --line: light-dark(#d9dbe1, #2c2f42); --panel: light-dark(#f4f5f8, #151726); --node: light-dark(#ffffff, #1b1e30);
+  --acc: light-dark(#1d2bd8, #8c96ff); --lane: light-dark(#f6f7fa, #121423);
+  --k1: light-dark(#257de0, #338ced); --k2: light-dark(#f47230, #e76624); --k3: light-dark(#00b894, #00a888);
+  --k4: light-dark(#6a4ce2, #9887ef); --k5: light-dark(#ec4647, #eb6263); --k6: light-dark(#008a17, #0aac23); --k7: light-dark(#8a8d96, #70737f);
+  --t-lambda: light-dark(#ffffff, #1b1e30); --t-sf: light-dark(#eef0ff, #1e2243); --t-dlq: light-dark(#fdeeee, #341a20);
+  --t-sqs: light-dark(#fff3ea, #33241a); --t-bus: light-dark(#e8f8f4, #15302b); --t-ddb: light-dark(#f2eefe, #261f40);
+  --t-s3: light-dark(#ecf7ee, #172b1b); --t-api: light-dark(#eaf3fd, #172638); --t-ext: light-dark(#f1f1f1, #26272e);
+  --t-sns: light-dark(#fdeef6, #331a29); --t-kinesis: light-dark(#f3eefe, #241d3d);
+}
