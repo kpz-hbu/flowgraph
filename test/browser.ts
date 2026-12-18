@@ -62,7 +62,7 @@ export function compareGolden(png: Buffer, goldenPath: string, maxRatio = 0.002)
 export function pixelRatio(a: Buffer, b: Buffer): number {
   const A = PNG.sync.read(a), B = PNG.sync.read(b);
   if (A.width !== B.width || A.height !== B.height) return 1;
-  const diff = pixelmatch(A.data, B.data, null, A.width, A.height, { threshold: 0.1 });
+  const diff = pixelmatch(A.data, B.data, undefined, A.width, A.height, { threshold: 0.1 });
   return diff / (A.width * A.height);
 }
 

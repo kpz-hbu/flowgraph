@@ -10,7 +10,7 @@
   },
   "scripts": {
     "flowgraph": "node packages/cli/src/main.ts",
-    "typecheck": "tsc -p packages/core && tsc -p packages/cli && tsc -p tsconfig.json",
+    "typecheck": "tsc -p packages/core && tsc -p packages/runtime && tsc -p packages/extract && tsc -p packages/cli && tsc -p tsconfig.json",
     "test": "vitest run",
     "test:browser": "vitest run --project browser",
     "build:runtime": "node scripts/build-runtime.ts",
