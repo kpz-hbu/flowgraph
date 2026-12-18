@@ -1,0 +1,41 @@
+# Partial graph for the merge tests: defines the customers table; its own orders_table id names a different table.
+schema: flowgraph/v1
+meta:
+  title: Shop fulfilment
+  part: true
+  extraction:
+    targets: [{repo: shop-fulfilment, ref: main, commit: "2222222222222222222222222222222222222222"}]
+    tools: {flowgraph: 1.0.0}
+    coverage: {resources_seen: 3, resources_mapped: 3, gaps: 0}
+types:
+  lambda: {label: Function, icon: lambda, color: t-lambda, role: compute}
+  dynamodb_table: {label: DynamoDB table, short: Table, icon: ddb, color: t-ddb, role: store, copy: per_use}
+kinds:
+  data_read_write: {label: Data read / write, color: k7, line: dotted}
+groups: [{id: main, title: Main journey, arrange: stack}]
+group_rules: [{group: main}]
+nodes:
+  - id: customers_table
+    type: dynamodb_table
+    name: shop-<env>-customers
+    description: PK CustomerId
+    key: aws:dynamodb:table:shop-<env>-customers
+    resource: {provider: aws, type: AWS::DynamoDB::Table, stack: shop-fulfilment, logical_id: CustomersTable, physical_name: shop-<env>-customers}
+    evidence: [{repo: shop-fulfilment, path: infra/fulfilment.template.json, line: 9, source: template, quote: "\"CustomersTable\": {"}]
+  - id: notify
+    type: lambda
+    name: shop-<env>-notify
+    key: aws:lambda:function:shop-<env>-notify
+    resource: {provider: aws, type: AWS::Lambda::Function, stack: shop-fulfilment, logical_id: NotifyFunction, physical_name: shop-<env>-notify}
+    evidence: [{repo: shop-fulfilment, path: infra/fulfilment.template.json, line: 160, source: template, quote: "\"NotifyFunction\": {"}]
+  - id: orders_table
+    type: dynamodb_table
+    name: shop-<env>-fulfilment-orders
+    key: aws:dynamodb:table:shop-<env>-fulfilment-orders
+    resource: {provider: aws, type: AWS::DynamoDB::Table, stack: shop-fulfilment, logical_id: OrdersTable, physical_name: shop-<env>-fulfilment-orders}
+    evidence: [{repo: shop-fulfilment, path: infra/fulfilment.template.json, line: 1, source: template, quote: "{"}]
+edges:
+  - {from: notify, to: customers_table, kind: data_read_write, label: GetItem, confidence: inferred,
+     evidence: [{repo: shop-fulfilment, path: src/notify/app.py, line: 12, source: code, quote: dynamodb.get_item(…)}]}
+  - {from: notify, to: orders_table, kind: data_read_write, label: PutItem, confidence: inferred,
+     evidence: [{repo: shop-fulfilment, path: src/notify/app.py, line: 12, source: code, quote: dynamodb.get_item(…)}]}

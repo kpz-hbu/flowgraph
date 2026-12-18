@@ -1,0 +1,207 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Fictional shop checkout. Orders come in through the API, are routed by a table stream, and paid from a queue.
+
+Parameters:
+  Env:
+    Type: String
+    AllowedValues: [dev, prod]
+  AlarmEmail:
+    Type: String
+    Default: ops@example.com
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    Environment:
+      Variables:
+        LOG_LEVEL: INFO
+        POWERTOOLS_SERVICE_NAME: checkout
+
+Resources:
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub shop-${Env}-orders
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: OrderId, AttributeType: S}
+      KeySchema:
+        - {AttributeName: OrderId, KeyType: HASH}
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+
+  PlaceOrderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-${Env}-place-order
+      CodeUri: src/place_order/
+      Handler: app.handler
+      Environment:
+        Variables:
+          ORDERS_TABLE: !Ref OrdersTable
+          CUSTOMERS_TABLE: !Sub shop-${Env}-customers
+          PAYMENT_API_KEY: fixture-not-a-real-key-7f3a9c2e1b4d6f8a
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref OrdersTable
+        - DynamoDBReadPolicy:
+            TableName: !Sub shop-${Env}-customers
+      DeadLetterQueue:
+        Type: SQS
+        TargetArn: !GetAtt PlaceOrderDLQ.Arn
+      Events:
+        PostOrder:
+          Type: Api
+          Properties:
+            Path: /orders
+            Method: post
+
+  PlaceOrderDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-${Env}-dlq-place-order
+
+  OrderRouterFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-${Env}-order-router
+      CodeUri: src/order_router/
+      Handler: app.handler
+      Environment:
+        Variables:
+          PAYMENT_QUEUE_URL: !Ref PaymentQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt PaymentQueue.QueueName
+      Events:
+        NewOrders:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt OrdersTable.StreamArn
+            StartingPosition: LATEST
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["INSERT"]}'
+            DestinationConfig:
+              OnFailure:
+                Type: SQS
+                Destination: !GetAtt OrderRouterDLQ.Arn
+
+  OrderRouterDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-${Env}-dlq-order-router
+
+  PaymentQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-${Env}-payment
+      VisibilityTimeout: 180
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt PaymentDLQ.Arn
+        maxReceiveCount: 3
+
+  PaymentDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-${Env}-payment-dlq
+
+  TakePaymentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-${Env}-take-payment
+      CodeUri: src/take_payment/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Environment:
+        Variables:
+          BUS_NAME: !Ref ShopBus
+          ORDERS_TABLE: !Ref OrdersTable
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref OrdersTable
+        - Statement:
+            - Effect: Allow
+              Action: events:PutEvents
+              Resource: !GetAtt ShopBus.Arn
+      Events:
+        Payments:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt PaymentQueue.Arn
+            BatchSize: 10
+
+  ShopBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub shop-${Env}-bus
+
+  SendReceiptFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-${Env}-send-receipt
+      CodeUri: src/send_receipt/
+      Handler: app.handler
+      Role: !GetAtt SendReceiptRole.Arn
+      Environment:
+        Variables:
+          RECEIPTS_BUCKET: !Ref ReceiptsBucket
+      Events:
+        Paid:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref ShopBus
+            Pattern:
+              source: [shop.payment]
+              detail-type: [PaymentTaken]
+            DeadLetterConfig:
+              Arn: !GetAtt ReceiptRuleDLQ.Arn
+
+  ReceiptRuleDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-${Env}-dlq-receipt-rule
+
+  SendReceiptRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: receipts
+          PolicyDocument:
+            Statement:
+              - Effect: Allow
+                Action: [s3:PutObject]
+                Resource: !Sub ${ReceiptsBucket.Arn}/*
+
+  ReceiptsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub shop-${Env}-receipts-${AWS::AccountId}
+
+  PlaceOrderErrors:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      MetricName: Errors
+      Namespace: AWS/Lambda
+      Dimensions:
+        - {Name: FunctionName, Value: !Ref PlaceOrderFunction}
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+Outputs:
+  OrdersTableName:
+    Value: !Ref OrdersTable
+    Export:
+      Name: !Sub shop-${Env}-orders-table
+  ShopBusName:
+    Value: !Ref ShopBus
+    Export:
+      Name: !Sub shop-${Env}-bus-name

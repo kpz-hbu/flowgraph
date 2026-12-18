@@ -1,0 +1,211 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Fictional shop fulfilment: a rule on the checkout bus starts the fulfilment state machine.",
+  "Parameters": {
+    "Environment": { "Type": "String" },
+    "CheckoutBusName": { "Type": "String", "Default": "shop-<env>-bus" }
+  },
+  "Resources": {
+    "CustomersTable": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": { "Fn::Sub": "shop-${Environment}-customers" },
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [{ "AttributeName": "CustomerId", "AttributeType": "S" }],
+        "KeySchema": [{ "AttributeName": "CustomerId", "KeyType": "HASH" }]
+      }
+    },
+    "PaymentTakenRule": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "EventBusName": { "Fn::Sub": "shop-${Environment}-bus" },
+        "EventPattern": { "source": ["shop.payment"], "detail-type": ["PaymentTaken"] },
+        "Targets": [{
+          "Id": "fulfil",
+          "Arn": { "Ref": "FulfilmentStateMachine" },
+          "RoleArn": { "Fn::GetAtt": ["RuleRole", "Arn"] },
+          "DeadLetterConfig": { "Arn": { "Fn::GetAtt": ["FulfilmentRuleDLQ", "Arn"] } }
+        }]
+      }
+    },
+    "FulfilmentRuleDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-dlq-fulfilment-rule" } }
+    },
+    "RuleRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": { "Statement": [{ "Effect": "Allow", "Principal": { "Service": "events.amazonaws.com" }, "Action": "sts:AssumeRole" }] }
+      }
+    },
+    "FulfilmentStateMachine": {
+      "Type": "AWS::StepFunctions::StateMachine",
+      "Properties": {
+        "StateMachineName": { "Fn::Sub": "shop-${Environment}-fulfilment" },
+        "RoleArn": { "Fn::GetAtt": ["RuleRole", "Arn"] },
+        "DefinitionString": {
+          "Fn::Sub": [
+            "{\"StartAt\":\"ReserveStock\",\"States\":{\"ReserveStock\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::lambda:invoke\",\"Parameters\":{\"FunctionName\":\"${ReserveArn}\",\"Payload.$\":\"$\"},\"Next\":\"MarkShipping\"},\"MarkShipping\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::dynamodb:updateItem\",\"Parameters\":{\"TableName\":\"shop-${Environment}-orders\",\"Key\":{\"OrderId\":{\"S.$\":\"$.order_id\"}}},\"Next\":\"QueueLabel\"},\"QueueLabel\":{\"Type\":\"Task\",\"Resource\":\"arn:aws:states:::sqs:sendMessage\",\"Parameters\":{\"QueueUrl\":\"${LabelQueue}\",\"MessageBody.$\":\"$\"},\"End\":true}}}",
+            { "ReserveArn": { "Fn::GetAtt": ["ReserveStockFunction", "Arn"] } }
+          ]
+        }
+      }
+    },
+    "ReserveStockFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": { "Fn::Sub": "shop-${Environment}-reserve-stock" },
+        "Runtime": "python3.12",
+        "Handler": "app.handler",
+        "Code": "../src/reserve_stock/",
+        "Role": { "Fn::GetAtt": ["FulfilmentFnRole", "Arn"] },
+        "Environment": { "Variables": { "STOCK_STREAM": { "Ref": "StockStream" } } },
+        "DeadLetterConfig": { "TargetArn": { "Fn::GetAtt": ["ReserveStockDLQ", "Arn"] } }
+      }
+    },
+    "ReserveStockDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-dlq-reserve-stock" } }
+    },
+    "StockStream": {
+      "Type": "AWS::Kinesis::Stream",
+      "Properties": { "Name": { "Fn::Sub": "shop-${Environment}-stock" }, "ShardCount": 1 }
+    },
+    "StockReportMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Properties": {
+        "EventSourceArn": { "Fn::GetAtt": ["StockStream", "Arn"] },
+        "FunctionName": { "Ref": "StockReportFunction" },
+        "StartingPosition": "TRIM_HORIZON",
+        "DestinationConfig": { "OnFailure": { "Destination": { "Fn::GetAtt": ["StockReportDLQ", "Arn"] } } }
+      }
+    },
+    "StockReportFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": { "Fn::Sub": "shop-${Environment}-stock-report" },
+        "Runtime": "python3.12",
+        "Handler": "app.handler",
+        "Code": "../src/stock_report/",
+        "Role": { "Fn::GetAtt": ["FulfilmentFnRole", "Arn"] }
+      }
+    },
+    "StockReportDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-dlq-stock-report" } }
+    },
+    "LabelQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-labels" } }
+    },
+    "PrintLabelMapping": {
+      "Type": "AWS::Lambda::EventSourceMapping",
+      "Properties": {
+        "EventSourceArn": { "Fn::GetAtt": ["LabelQueue", "Arn"] },
+        "FunctionName": { "Fn::GetAtt": ["PrintLabelFunction", "Arn"] },
+        "BatchSize": 5
+      }
+    },
+    "PrintLabelFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": { "Fn::Sub": "shop-${Environment}-print-label" },
+        "Runtime": "python3.12",
+        "Handler": "app.handler",
+        "Code": "../src/print_label/",
+        "Role": { "Fn::GetAtt": ["FulfilmentFnRole", "Arn"] },
+        "Environment": { "Variables": { "LABELS_BUCKET": { "Ref": "LabelsBucket" } } }
+      }
+    },
+    "LabelsBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": { "Fn::Join": ["-", ["shop", { "Ref": "Environment" }, "labels", { "Ref": "AWS::AccountId" }]] },
+        "NotificationConfiguration": {
+          "LambdaConfigurations": [{
+            "Event": "s3:ObjectCreated:*",
+            "Function": { "Fn::GetAtt": ["NotifyFunction", "Arn"] },
+            "Filter": { "S3Key": { "Rules": [{ "Name": "prefix", "Value": "labels/" }, { "Name": "suffix", "Value": ".pdf" }] } }
+          }],
+          "QueueConfigurations": [{ "Event": "s3:ObjectRemoved:*", "Queue": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } }],
+          "TopicConfigurations": [{ "Event": "s3:ObjectCreated:Put", "Topic": { "Ref": "ShippedTopic" } }],
+          "EventBridgeConfiguration": { "EventBridgeEnabled": true }
+        }
+      }
+    },
+    "ShippedTopic": {
+      "Type": "AWS::SNS::Topic",
+      "Properties": {
+        "TopicName": { "Fn::Sub": "shop-${Environment}-shipped" },
+        "Subscription": [
+          { "Protocol": "sqs", "Endpoint": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } },
+          { "Protocol": "email", "Endpoint": "warehouse@example.com" }
+        ]
+      }
+    },
+    "NotifySubscription": {
+      "Type": "AWS::SNS::Subscription",
+      "Properties": {
+        "TopicArn": { "Ref": "ShippedTopic" },
+        "Protocol": "lambda",
+        "Endpoint": { "Fn::GetAtt": ["NotifyFunction", "Arn"] },
+        "FilterPolicy": { "channel": ["email"] },
+        "RedrivePolicy": { "deadLetterTargetArn": { "Fn::GetAtt": ["NotifyDLQ", "Arn"] } }
+      }
+    },
+    "NotifyDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-dlq-notify" } }
+    },
+    "ArchiveQueue": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-archive" } }
+    },
+    "NotifyFunction": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "FunctionName": { "Fn::Sub": "shop-${Environment}-notify" },
+        "Runtime": "python3.12",
+        "Handler": "app.handler",
+        "Code": "../src/notify/",
+        "Role": { "Fn::GetAtt": ["FulfilmentFnRole", "Arn"] },
+        "Environment": { "Variables": { "CUSTOMERS_TABLE": { "Ref": "CustomersTable" } } }
+      }
+    },
+    "NotifyInvokeConfig": {
+      "Type": "AWS::Lambda::EventInvokeConfig",
+      "Properties": {
+        "FunctionName": { "Ref": "NotifyFunction" },
+        "Qualifier": "$LATEST",
+        "DestinationConfig": {
+          "OnSuccess": { "Destination": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } },
+          "OnFailure": { "Destination": { "Fn::GetAtt": ["NotifyFailedDLQ", "Arn"] } }
+        }
+      }
+    },
+    "NotifyFailedDLQ": {
+      "Type": "AWS::SQS::Queue",
+      "Properties": { "QueueName": { "Fn::Sub": "shop-${Environment}-dlq-notify-failed" } }
+    },
+    "FulfilmentFnRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": { "Statement": [{ "Effect": "Allow", "Principal": { "Service": "lambda.amazonaws.com" }, "Action": "sts:AssumeRole" }] }
+      }
+    },
+    "FulfilmentFnPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": "fulfilment-functions",
+        "Roles": [{ "Ref": "FulfilmentFnRole" }],
+        "PolicyDocument": {
+          "Statement": [
+            { "Effect": "Allow", "Action": ["s3:PutObject"], "Resource": { "Fn::Sub": "${LabelsBucket.Arn}/*" } },
+            { "Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": { "Fn::GetAtt": ["CustomersTable", "Arn"] } },
+            { "Effect": "Allow", "Action": ["kinesis:PutRecord"], "Resource": { "Fn::GetAtt": ["StockStream", "Arn"] } }
+          ]
+        }
+      }
+    }
+  }
+}

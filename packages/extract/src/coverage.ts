@@ -1,0 +1,64 @@
+// coverage <graph> <scan.json…>: template resources missing from the graph, each with the reason it is missing.
+import { join, resolve } from 'node:path';
+import type { SourceGraph } from '@flowgraph/core';
+import { catalogue } from './catalogue.ts';
+import type { ScanReport } from './scan.ts';
+import { Template } from './template.ts';
+
+export type Status = 'mapped' | 'ignored' | 'gap' | 'unexplained';
+export interface CoverageItem { repo: string; path: string; logical_id?: string; type?: string; status: Status; node?: string; reason?: string }
+export interface CoverageReport {
+  ok: boolean;
+  /** Resources that are not of an ignored type. */
+  resources_seen: number;
+  resources_mapped: number;
+  gaps: number;
+  ignored: number;
+  unexplained: CoverageItem[];
+  /** meta.extraction.coverage as written in the graph, and whether it matches these counts. */
+  declared?: { resources_seen: number; resources_mapped: number; gaps: number };
+  counts_match?: boolean;
+  items: CoverageItem[];
+}
+
+export function coverage(g: SourceGraph, scans: ScanReport[]): CoverageReport {
+  const items: CoverageItem[] = [];
+  const gaps = g.meta?.extraction?.gaps ?? [];
+  const gapFor = (repo: string, path: string, id?: string) => gaps.find(x => (!x.repo || x.repo === repo) && (!x.path || x.path === path) && (id ? x.resource === id : !x.resource && x.path === path));
+  for (const s of scans) {
+    const root = resolve(s.root);
+    for (const f of s.files) {
+      if (f.format === 'unsupported') {
+        const gap = gapFor(s.repo, f.path);
+        items.push({ repo: s.repo, path: f.path, status: gap ? 'gap' : 'unexplained', reason: gap?.text ?? f.reason });
+        continue;
+      }
+      if (f.format !== 'sam' && f.format !== 'cloudformation') continue;
+      const t = new Template(join(root, f.path), { root, repo: s.repo, commit: s.commit });
+      const ids = [...Object.keys(t.resources), ...t.implicit.keys()];
+      for (const id of ids) {
+        const type = t.typeOf(id) ?? '';
+        const base = { repo: s.repo, path: f.path, logical_id: id, type };
+        const ignored = catalogue.ignored[type];
+        if (ignored) { items.push({ ...base, status: 'ignored', reason: ignored }); continue; }
+        const key = t.key(id);
+        const node = g.nodes.find(n => (n.resource?.logical_id === id && (n.resource.stack === t.stack || n.evidence?.some(e => e.repo === s.repo && e.path === f.path))) || (key && n.key === key));
+        if (node) { items.push({ ...base, status: 'mapped', node: node.id }); continue; }
+        const gap = gapFor(s.repo, f.path, id);
+        items.push({ ...base, status: gap ? 'gap' : 'unexplained', reason: gap?.text ?? (t.nodeType(id) ? 'not in the graph' : `type ${type} is not in the catalogue; map it to a node or list it as a gap`) });
+      }
+    }
+  }
+  const count = (st: Status) => items.filter(i => i.status === st).length;
+  const seen = items.filter(i => i.logical_id && i.status !== 'ignored').length;
+  const mapped = count('mapped');
+  const gapCount = items.filter(i => i.status === 'gap').length;
+  const declared = g.meta?.extraction?.coverage;
+  const unexplained = items.filter(i => i.status === 'unexplained');
+  return {
+    ok: unexplained.length === 0,
+    resources_seen: seen, resources_mapped: mapped, gaps: gapCount, ignored: count('ignored'), unexplained,
+    ...(declared ? { declared, counts_match: declared.resources_seen === seen && declared.resources_mapped === mapped && declared.gaps === gapCount } : {}),
+    items,
+  };
+}

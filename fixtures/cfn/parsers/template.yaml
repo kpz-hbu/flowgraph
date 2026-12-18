@@ -1,0 +1,199 @@
+# Parser fixture: every SAM event source type, short-form intrinsics, and a state machine with a definition file.
+# Used by test/extract.test.ts (spec acceptance criterion 5).
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+
+Parameters:
+  Stage:
+    Type: String
+  Prefix:
+    Type: String
+    Default: demo
+
+Mappings:
+  Sizes:
+    dev: {batch: 5}
+
+Conditions:
+  IsProd: !Equals [!Ref Stage, prod]
+
+Resources:
+  EveryEventFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Join ['-', [!Ref Prefix, !Ref Stage, every-event]]
+      CodeUri: src/
+      Handler: app.handler
+      Runtime: python3.12
+      Events:
+        S3Upload:
+          Type: S3
+          Properties:
+            Bucket: !Ref UploadBucket
+            Events: s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - {Name: prefix, Value: incoming/}
+        TopicMessage:
+          Type: SNS
+          Properties:
+            Topic: !Ref NoticeTopic
+            FilterPolicy: {kind: [notice]}
+        QueueMessage:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt WorkQueue.Arn
+            BatchSize: !FindInMap [Sizes, dev, batch]
+        TableStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt ItemsTable.StreamArn
+            StartingPosition: TRIM_HORIZON
+            DestinationConfig:
+              OnFailure:
+                Type: SNS
+                Destination: !Ref StreamFailureTopic
+        KinesisRecords:
+          Type: Kinesis
+          Properties:
+            Stream: !GetAtt ClickStream.Arn
+            StartingPosition: LATEST
+        RestCall:
+          Type: Api
+          Properties:
+            RestApiId: !Ref PublicApi
+            Path: /items/{id}
+            Method: get
+        ImplicitRestCall:
+          Type: Api
+          Properties:
+            Path: /health
+            Method: get
+        HttpCall:
+          Type: HttpApi
+          Properties:
+            Path: /items
+            Method: POST
+        Nightly:
+          Type: Schedule
+          Properties:
+            Schedule: cron(0 2 * * ? *)
+        Hourly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: rate(1 hour)
+            DeadLetterConfig:
+              Arn: !GetAtt ScheduleDLQ.Arn
+        OnItemEvent:
+          Type: EventBridgeRule
+          Properties:
+            EventBusName: !Ref ItemsBus
+            Pattern: {source: [demo.items]}
+        OnDefaultBus:
+          Type: CloudWatchEvent
+          Properties:
+            Pattern: {source: [aws.ec2]}
+        LogLines:
+          Type: CloudWatchLogs
+          Properties:
+            LogGroupName: !Sub /demo/${Stage}/app
+            FilterPattern: ERROR
+        IotMessages:
+          Type: IoTRule
+          Properties:
+            Sql: SELECT * FROM 'demo/telemetry'
+        Skill:
+          Type: AlexaSkill
+          Properties:
+            SkillId: amzn1.ask.skill.fixture
+        SignUp:
+          Type: Cognito
+          Properties:
+            UserPool: !Ref Users
+            Trigger: PreSignUp
+        MskTopic:
+          Type: MSK
+          Properties:
+            Stream: !Sub arn:aws:kafka:${AWS::Region}:${AWS::AccountId}:cluster/demo/abc
+            Topics: [orders]
+            StartingPosition: LATEST
+        MqQueue:
+          Type: MQ
+          Properties:
+            Broker: !Sub arn:aws:mq:${AWS::Region}:${AWS::AccountId}:broker:demo:b-1
+            Queues: [jobs]
+            SourceAccessConfigurations:
+              - {Type: BASIC_AUTH, URI: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:mq'}
+        KafkaTopic:
+          Type: SelfManagedKafka
+          Properties:
+            KafkaBootstrapServers: ['broker.example.com:9092']
+            Topics: [events]
+        DocDb:
+          Type: DocumentDB
+          Properties:
+            Cluster: !Sub arn:aws:rds:${AWS::Region}:${AWS::AccountId}:cluster:docs
+            DatabaseName: shop
+            CollectionName: reviews
+            SecretsManagerKmsKeyId: fixture
+
+  UploadBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub ${Prefix}-${Stage}-uploads-${AWS::AccountId}
+  NoticeTopic:
+    Type: AWS::SNS::Topic
+  StreamFailureTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub ${Prefix}-stream-failures
+  WorkQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Select [0, !Split [',', 'work-queue,unused']]
+  ScheduleDLQ:
+    Type: AWS::SQS::Queue
+  ItemsTable:
+    Type: AWS::Serverless::SimpleTable
+    Properties:
+      TableName: !If [IsProd, items-prod, !Sub 'items-${Stage}']
+  ClickStream:
+    Type: AWS::Kinesis::Stream
+    Properties:
+      ShardCount: 1
+  PublicApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref Stage
+  ItemsBus:
+    Type: AWS::Events::EventBus
+    Properties:
+      Name: !Sub '${Prefix}-items'
+  Users:
+    Type: AWS::Cognito::UserPool
+
+  PipelineStateMachine:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Name: !Sub ${Prefix}-pipeline
+      DefinitionUri: statemachine/pipeline.asl.yaml
+      DefinitionSubstitutions:
+        WorkerArn: !GetAtt EveryEventFunction.Arn
+        TableName: !Ref ItemsTable
+        TopicArn: !Ref NoticeTopic
+        BusName: !Ref ItemsBus
+      Events:
+        Daily:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 day)
+
+  SweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: rate(15 minutes)
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !Ref PipelineStateMachine
+        RoleArn: !Sub arn:aws:iam::${AWS::AccountId}:role/scheduler

@@ -1,0 +1,63 @@
+{
+  "Description": "Synthesized by the fixture CDK app ShopOpsStack.",
+  "Parameters": {
+    "BootstrapVersion": { "Type": "AWS::SSM::Parameter::Value<String>", "Default": "/cdk-bootstrap/hnb659fds/version" }
+  },
+  "Resources": {
+    "ReplayStuckOrdersServiceRole6E1C2A1B": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": { "Statement": [{ "Action": "sts:AssumeRole", "Effect": "Allow", "Principal": { "Service": "lambda.amazonaws.com" } }], "Version": "2012-10-17" },
+        "ManagedPolicyArns": [{ "Fn::Join": ["", ["arn:", { "Ref": "AWS::Partition" }, ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"]] }]
+      }
+    },
+    "ReplayStuckOrdersServiceRoleDefaultPolicy4B3C9D10": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [{
+            "Action": ["dynamodb:Scan", "dynamodb:UpdateItem"],
+            "Effect": "Allow",
+            "Resource": "arn:aws:dynamodb:eu-west-1:123456789012:table/shop-prod-orders"
+          }],
+          "Version": "2012-10-17"
+        },
+        "PolicyName": "ReplayStuckOrdersServiceRoleDefaultPolicy4B3C9D10",
+        "Roles": [{ "Ref": "ReplayStuckOrdersServiceRole6E1C2A1B" }]
+      }
+    },
+    "ReplayStuckOrders9A1E7F2C": {
+      "Type": "AWS::Lambda::Function",
+      "Properties": {
+        "Code": { "S3Bucket": { "Fn::Sub": "cdk-hnb659fds-assets-${AWS::AccountId}-${AWS::Region}" }, "S3Key": "3f9c2a7d.zip" },
+        "Handler": "app.handler",
+        "Role": { "Fn::GetAtt": ["ReplayStuckOrdersServiceRole6E1C2A1B", "Arn"] },
+        "Runtime": "python3.12",
+        "Environment": { "Variables": { "ORDERS_TABLE": "shop-prod-orders" } }
+      },
+      "DependsOn": ["ReplayStuckOrdersServiceRoleDefaultPolicy4B3C9D10", "ReplayStuckOrdersServiceRole6E1C2A1B"],
+      "Metadata": { "aws:asset:path": "asset.3f9c2a7d", "aws:asset:property": "Code" }
+    },
+    "HourlyE5F7A3B1": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "ScheduleExpression": "rate(1 hour)",
+        "State": "ENABLED",
+        "Targets": [{ "Arn": { "Fn::GetAtt": ["ReplayStuckOrders9A1E7F2C", "Arn"] }, "Id": "Target0" }]
+      }
+    },
+    "HourlyAllowEventRuleShopOpsStackReplay1D2E3F4A": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": { "Fn::GetAtt": ["ReplayStuckOrders9A1E7F2C", "Arn"] },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": { "Fn::GetAtt": ["HourlyE5F7A3B1", "Arn"] }
+      }
+    },
+    "CDKMetadata": {
+      "Type": "AWS::CDK::Metadata",
+      "Properties": { "Analytics": "v2:deflate64:H4sIAAAAAAAA/fixture" }
+    }
+  }
+}

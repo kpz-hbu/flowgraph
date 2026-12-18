@@ -1,0 +1,1 @@
+{ "name": "take-payment", "private": true, "type": "module", "dependencies": { "@aws-sdk/client-dynamodb": "^3.700.0", "@aws-sdk/client-eventbridge": "^3.700.0", "@aws-sdk/lib-dynamodb": "^3.700.0" } }

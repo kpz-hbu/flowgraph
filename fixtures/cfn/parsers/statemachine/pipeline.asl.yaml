@@ -1,0 +1,63 @@
+Comment: Parser fixture state machine. Every task kind the extractor reads, inside a Parallel and a Map.
+StartAt: Work
+States:
+  Work:
+    Type: Task
+    Resource: ${WorkerArn}
+    Next: Fan
+  Fan:
+    Type: Parallel
+    Branches:
+      - StartAt: SaveItem
+        States:
+          SaveItem:
+            Type: Task
+            Resource: arn:aws:states:::dynamodb:putItem
+            Parameters:
+              TableName: ${TableName}
+              Item: {Id: {S.$: $.id}}
+            End: true
+      - StartAt: Tell
+        States:
+          Tell:
+            Type: Task
+            Resource: arn:aws:states:::sns:publish
+            Parameters:
+              TopicArn: ${TopicArn}
+              Message.$: $
+            End: true
+    Next: EachItem
+  EachItem:
+    Type: Map
+    ItemsPath: $.items
+    ItemProcessor:
+      StartAt: Announce
+      States:
+        Announce:
+          Type: Task
+          Resource: arn:aws:states:::events:putEvents
+          Parameters:
+            Entries:
+              - EventBusName: ${BusName}
+                Source: demo.pipeline
+                DetailType: ItemDone
+                Detail.$: $
+          End: true
+    Next: Invoke
+  Invoke:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke
+    Parameters:
+      FunctionName: ${WorkerArn}
+      Payload.$: $
+    Next: Archive
+  Archive:
+    Type: Task
+    Resource: arn:aws:states:::aws-sdk:s3:putObject
+    Parameters:
+      Bucket: demo-archive
+      Key.$: $.id
+      Body.$: $
+    Next: Done
+  Done:
+    Type: Succeed

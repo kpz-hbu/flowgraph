@@ -1,0 +1,51 @@
+# Partial graph for the merge tests: the checkout repository refers to a customers table that fulfilment defines.
+schema: flowgraph/v1
+meta:
+  title: Shop data flow
+  part: true
+  extraction:
+    targets: [{repo: shop-checkout, ref: main, commit: "1111111111111111111111111111111111111111"}]
+    tools: {flowgraph: 1.0.0}
+    coverage: {resources_seen: 3, resources_mapped: 2, gaps: 1}
+    gaps: [{repo: shop-checkout, path: template.yaml, resource: PlaceOrderErrors, text: "alarm, not a data flow"}]
+  assumptions:
+    - {id: a1, text: The web shop calls the API, affects: [web_shop>place_order]}
+types:
+  lambda: {label: Lambda, icon: lambda, color: t-lambda, role: compute}
+  dynamodb_table: {label: DynamoDB table, short: Table, icon: ddb, color: t-ddb, role: store, copy: per_use}
+  external: {label: External, icon: ext, color: t-ext, role: external}
+kinds:
+  invocation_or_api_call: {label: Invoke / API call, color: k6}
+  data_read_write: {label: Data read / write, color: k7, line: dotted}
+groups: [{id: main, title: Main journey, arrange: stack}]
+group_rules: [{group: main}]
+nodes:
+  - id: web_shop
+    type: external
+    name: Web shop
+    evidence: [{repo: shop-checkout, path: README.md, line: 3, source: docs, quote: Fictional checkout service}]
+  - id: place_order
+    type: lambda
+    name: shop-<env>-place-order
+    key: aws:lambda:function:shop-<env>-place-order
+    resource: {provider: aws, type: AWS::Serverless::Function, stack: shop-checkout, logical_id: PlaceOrderFunction, physical_name: shop-<env>-place-order}
+    evidence: [{repo: shop-checkout, path: template.yaml, line: 35, source: template, quote: "PlaceOrderFunction:"}]
+  - id: orders_table
+    type: dynamodb_table
+    name: shop-<env>-orders
+    key: aws:dynamodb:table:shop-<env>-orders
+    resource: {provider: aws, type: AWS::DynamoDB::Table, stack: shop-checkout, logical_id: OrdersTable, physical_name: shop-<env>-orders}
+    evidence: [{repo: shop-checkout, path: template.yaml, line: 23, source: template, quote: "OrdersTable:"}]
+  - id: shop_env_customers
+    type: dynamodb_table
+    name: shop-<env>-customers
+    key: aws:dynamodb:table:shop-<env>-customers
+    resource: {provider: aws, type: AWS::DynamoDB::Table, physical_name: shop-<env>-customers}
+    evidence: [{repo: shop-checkout, path: template.yaml, line: 44, source: template, quote: "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"}]
+edges:
+  - {from: web_shop, to: place_order, kind: invocation_or_api_call, label: POST /orders, confidence: assumed,
+     evidence: [{repo: shop-checkout, path: template.yaml, line: 55, source: template, quote: "Type: Api"}]}
+  - {from: place_order, to: orders_table, kind: data_read_write, label: PutItem, confidence: inferred,
+     evidence: [{repo: shop-checkout, path: src/place_order/app.py, line: 23, source: code, quote: orders.put_item(…)}]}
+  - {from: place_order, to: shop_env_customers, kind: data_read_write, label: GetItem, confidence: inferred,
+     evidence: [{repo: shop-checkout, path: src/place_order/app.py, line: 16, source: code, quote: client.get_item(}]}
