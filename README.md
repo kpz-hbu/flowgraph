@@ -1,5 +1,7 @@
 # flowgraph
 
+> **Note:** an AI agent wrote all of this repository: code, tests, fixtures and docs. A person set the requirements and reviewed the results, but did not write it. Read and test it before you rely on it.
+
 Turn a data flow graph file into an interactive, readable diagram, and let an agent extract that file from CloudFormation and SAM templates.
 
 - **`flowgraph/v1`**: a YAML or JSON file with components (nodes), connections (edges) and per-type drawing rules. [`schema/flowgraph.schema.json`](schema/flowgraph.schema.json) describes it; [`examples/shop-orders.yaml`](examples/shop-orders.yaml) uses every rule.
@@ -15,7 +17,15 @@ npm install -g github:kpz-hbu/flowgraph
 flowgraph --version
 ```
 
-npm clones the repository, builds the CLI into `dist/` and links `flowgraph` onto your `PATH`. From a clone instead:
+npm clones the repository, builds the CLI into `dist/` and links `flowgraph` onto your `PATH`. Recent npm versions refuse git installs unless you allow them; if npm stops with `EALLOWGIT`, run:
+
+```sh
+npm install -g --allow-git=all github:kpz-hbu/flowgraph
+```
+
+It may then warn that the `prepare` script of the global copy was blocked. That is harmless: npm has already built `dist/` while packing the clone.
+
+From a clone instead:
 
 ```sh
 git clone https://github.com/kpz-hbu/flowgraph && cd flowgraph
