@@ -191,7 +191,7 @@ function semantic(g: SourceGraph, push: Push) {
       const fails = g.edges.filter(e => e.to === n.id && g.kinds[e.kind]?.failure).length;
       if (fails !== 1) push('warning', 'attach-owner', ['nodes', i], `'${n.id}' has type attach: owner but ${fails} inbound failure edges (needs exactly 1); it is drawn as a normal node`);
     }
-    if (!n.group) {
+    if (!n.group && g.group_rules?.length && g.groups.length > 1) {
       const r = (g.group_rules ?? []).find(r => matchWhen(g, n, r.when, undefined));
       if (!r) push('warning', 'no-group', ['nodes', i], `no group rule matches '${n.id}'; it is placed in the first group`);
     }

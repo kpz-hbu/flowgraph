@@ -20,6 +20,7 @@ const viewer = new Viewer(app, { elk: elkLoader(), toolbarStart: switcher });
 
 let current: string | null = null;
 let shownUpdated = -1;
+let shownGraph = '';
 
 const idFromPath = () => /^\/g\/([^/]+)/.exec(location.pathname)?.[1] ?? null;
 
@@ -49,8 +50,10 @@ async function open(id: string, keepView = false) {
   status.textContent = f.source;
   status.className = 'status' + (f.ok ? '' : ' err');
   if (!f.graph) { if (!keepView) { empty.textContent = 'This graph has errors and no valid version yet.'; app.replaceChildren(empty); } return; }
-  if (keepView && f.updated === shownUpdated) return;
+  const json = JSON.stringify(f.graph);
+  if (keepView && (f.updated === shownUpdated || json === shownGraph)) return;
   shownUpdated = f.updated;
+  shownGraph = json;
   const sel = viewer.sel;
   await viewer.load(f.graph);
   if (keepView && sel) await viewer.go(sel);

@@ -359,13 +359,13 @@ export class Viewer {
           h('div', {}, es.map(e => g.edges[e.i]!.label || g.kinds[e.kind]?.label || '').join(' · ')));
       })));
     }
-    const ins = g.edges.map((e, i) => [e, i] as const).filter(([e]) => e.to === n.id);
-    const outs = g.edges.map((e, i) => [e, i] as const).filter(([e]) => e.from === n.id);
-    const goto = (id: string) => this.d.view.nodes.find(x => x.base === id && this.d.layout.boxes[x.id] && this.d.view.edges.some(e => (e.from === x.id || e.to === x.id)))?.id ?? id;
-    const li = ([e, i]: readonly [EdgeDef, number], other: string) => h('li', { class: shown.has(i) ? '' : 'hidden', title: shown.has(i) ? undefined : 'Hidden by current filters' },
-      h('a', { href: '#n=' + encodeURIComponent(other), 'data-go': goto(other) }, this.src.get(other)?.name ?? other), ' ', this.kindTag(e), this.edgeDetail(e));
-    el.append(h('h3', {}, `Fed by (${ins.length})`), h('ul', {}, ...(ins.length ? ins.map(x => li(x, x[0].from)) : [h('li', {}, 'Nothing')])));
-    el.append(h('h3', {}, `Triggers / writes to (${outs.length})`), h('ul', {}, ...(outs.length ? outs.map(x => li(x, x[0].to)) : [h('li', {}, 'Nothing')])));
+    // edges of this drawn copy, as in the original page; each names the component at its other end
+    const ins = this.d.view.edges.filter(e => e.to === v.id).map(e => [g.edges[e.i]!, e.i, e.from] as const);
+    const outs = this.d.view.edges.filter(e => e.from === v.id).map(e => [g.edges[e.i]!, e.i, e.to] as const);
+    const li = ([e, i, other]: readonly [EdgeDef, number, string]) => h('li', { class: shown.has(i) ? '' : 'hidden' },
+      h('a', { href: '#n=' + encodeURIComponent(other), 'data-go': other }, vname(other)), ' ', this.kindTag(e), this.edgeDetail(e));
+    el.append(h('h3', {}, `Fed by (${ins.length})`), h('ul', {}, ...(ins.length ? ins.map(li) : [h('li', {}, 'Nothing')])));
+    el.append(h('h3', {}, `Triggers / writes to (${outs.length})`), h('ul', {}, ...(outs.length ? outs.map(li) : [h('li', {}, 'Nothing')])));
     const ev = this.evidence(n.evidence);
     if (ev) el.append(ev);
     const edgeEv = [...ins, ...outs].flatMap(([e]) => e.evidence ?? []);

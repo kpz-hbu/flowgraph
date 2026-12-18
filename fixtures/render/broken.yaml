@@ -1,0 +1,11 @@
+schema: flowgraph/v1
+types:
+  fn: {label: Fn}
+kinds:
+  call: {label: Call}
+groups:
+  - {id: main, title: Main}
+nodes:
+  - {id: a, type: fn, name: A}
+edges:
+  - {from: a, to: nowhere, kind: call}

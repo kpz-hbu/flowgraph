@@ -1,0 +1,20 @@
+# Names, labels and descriptions with HTML and script tags. They must render as plain text.
+schema: flowgraph/v1
+meta:
+  title: "<img src=x onerror=alert(1)> title"
+  description: "<script>alert('desc')</script> description"
+  notes: ["<b>bold</b> note", "<a href=\"javascript:alert(1)\">link</a>"]
+types:
+  fn: {label: "<i>Fn</i>", short: "<u>Fn</u>"}
+  table: {label: Table, short: "<em>T</em>", role: store, copy: per_use}
+kinds:
+  call: {label: "<script>k()</script>", description: "<style>*{display:none}</style>"}
+groups:
+  - {id: main, title: "<h1>Main</h1>"}
+nodes:
+  - {id: a, type: fn, name: "<script>alert('a')</script>", description: "<img src=x onerror=alert(2)>", tags: {repo: "<svg onload=alert(3)>"}}
+  - {id: b, type: fn, name: "</text><script>alert('b')</script><text>"}
+  - {id: t, type: table, name: "\"'><svg/onload=alert(4)>"}
+edges:
+  - {from: a, to: b, kind: call, label: "<b onmouseover=alert(5)>label</b>"}
+  - {from: b, to: t, kind: call, label: "]]><script>alert(6)</script>", attrs: {note: ["<iframe src=javascript:alert(7)>"]}}

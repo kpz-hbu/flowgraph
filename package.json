@@ -19,11 +19,14 @@
   "devDependencies": {
     "@fontsource/inter": "^5.3.2",
     "@types/node": "^24.19.5",
+    "@types/pngjs": "^6.0.5",
     "aws-icons": "^3.3.0",
     "esbuild": "^0.28.2",
     "fontkit": "^3.1.1",
     "inter-ui": "^4.1.1",
+    "pixelmatch": "^7.2.0",
     "playwright": "1.66",
+    "pngjs": "^7.0.0",
     "subset-font": "^2.10.0",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2"
