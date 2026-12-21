@@ -12,7 +12,7 @@ meta:
   source: CloudFormation and SAM templates and handler code at the pinned commits
   part: true                       # partial files only; merge removes it
   extraction:
-    targets: [{repo: <name>, ref: <branch or tag>, commit: <full SHA>, url: <https URL, optional>}]
+    targets: [{repo: <name>, ref: <branch or tag>, commit: <commit SHA, 7 to 64 hex characters>, url: <https URL, optional>}]
     tools: {flowgraph: <version>}
     coverage: {resources_seen: <n>, resources_mapped: <n>, gaps: <n>}   # from flowgraph coverage
     gaps: [{repo: <name>, path: <file>, resource: <LogicalId>, text: <why it is not drawn>}]
