@@ -2,7 +2,7 @@
 // targets, S3 notifications, SNS subscriptions, DLQ and on-failure / on-success destinations, Step Functions tasks.
 import { catalogue } from './catalogue.ts';
 import { definitionOf, tasks } from './sfn.ts';
-import { asArray, DEFAULT_BUS, externalEnd, isObj, snake, Template, type End, type Evidence, type Json, type Obj } from './template.ts';
+import { asArray, DEFAULT_BUS, externalEnd, externalNode, isObj, snake, Template, type End, type Evidence, type ExternalNode, type Json, type NodeResource, type Obj } from './template.ts';
 
 export interface Link {
   from: End;
@@ -15,19 +15,27 @@ export interface Link {
   attrs?: Record<string, string[]>;
   evidence: Evidence[];
   /** The edge to write, with node ids suggested from logical ids. */
-  edge: { from: string; to: string; kind: string; label: string; confidence: 'declared'; attrs?: Record<string, string[]>; evidence: Evidence[] };
+  edge: { from: string; to: string; kind: string; label?: string; confidence: 'declared'; attrs?: Record<string, string[]>; evidence: Evidence[] };
 }
-export interface LinksReport { template: string; repo: string; commit?: string; links: Link[]; external: End[]; gaps: { line: number; text: string }[] }
+/** An endpoint this template refers to but does not define, with the node to write for it. */
+export type ExternalEnd = End & { node: ExternalNode };
+export interface LinksReport { template: string; repo: string; commit?: string; links: Link[]; external: ExternalEnd[]; gaps: { line: number; text: string }[] }
 
 const slug = (s: string) => s.toLowerCase().replace(/<([^>]+)>/g, '$1').replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'n$1') || 'external';
-const external = (name: string, id?: string): End => ({ id: id ?? slug(name), name, type: 'external', external: true });
+const external = (name: string, id?: string, more: { key?: string; resource?: NodeResource; line?: number } = {}): End =>
+  ({ id: id ?? slug(name), name, type: 'external', external: true, ...more });
 const arr = (v: Json | undefined, t: Template) => asArray(v).map(x => t.str(x)).filter((x): x is string => !!x);
 
 export function links(t: Template): LinksReport {
+  /** The line of a key, or the fallback when the key is absent. */
+  const at = (o: unknown, key: string, fallback: number) => t.lines.of(o, key) ?? fallback;
+  const construct = (type: string, logical_id: string): NodeResource => ({ provider: 'aws', type, stack: t.stack, logical_id });
   const out = new Map<string, Link>();
   const gaps: { line: number; text: string }[] = [];
   const add = (from: End | null, to: End | null, kind: string, label: string, source: string, line: number, attrs?: Record<string, string[]>, ev?: Evidence) => {
     if (!from || !to) { gaps.push({ line, text: `${source}: ${!from ? 'source' : 'target'} could not be resolved` }); return; }
+    // an endpoint this template does not define is named on the construct's line, unless a closer line is known
+    if (!ev) { if (from.external && !from.line) from = { ...from, line }; if (to.external && !to.line) to = { ...to, line }; }
     const k = `${from.id}>${to.id}>${kind}`;
     const evidence = ev ?? t.evidence(line);
     const prev = out.get(k);
@@ -40,12 +48,13 @@ export function links(t: Template): LinksReport {
     out.set(k, { from, to, kind, label, confidence: 'declared', source, ...(attrs && Object.keys(attrs).length ? { attrs } : {}), evidence: [evidence], edge: null as never });
   };
   const self = (id: string) => t.endFor(id);
-  const busOf = (v: Json | undefined): End => {
+  /** The bus a rule or event listens on; `line` names it, for the node of a bus another repository defines. */
+  const busOf = (v: Json | undefined, line?: number): End => {
     if (v == null) return DEFAULT_BUS;
     const r = t.refOf(v);
-    if (r) return r;
+    if (r) return r.external && line ? { ...r, line } : r;
     const name = t.str(v);
-    return name === 'default' || !name ? DEFAULT_BUS : externalEnd('eventbridge_bus', name);
+    return name === 'default' || !name ? DEFAULT_BUS : { ...externalEnd('eventbridge_bus', name), ...(line ? { line } : {}) };
   };
   const destKind = (e: End | null) => ({ sqs_queue: 'sqs_message', dlq: 'sqs_message', sns_topic: 'sns_message', eventbridge_bus: 'eventbridge_event' } as Record<string, string>)[e?.type ?? ''] ?? 'invocation_or_api_call';
   const destinations = (fn: End, dc: Json | undefined, line: number, how: string) => {
@@ -101,7 +110,7 @@ export function links(t: Template): LinksReport {
           break;
         }
         case 'bus': {
-          const from = busOf(p[spec.property!]);
+          const from = busOf(p[spec.property!], t.lines.of(p, spec.property!));
           const { label, attrs } = patternAttrs(p.Pattern);
           add(from, target, spec.kind, label, src, line, attrs);
           if (isObj(p.DeadLetterConfig)) add(from, t.refOf(p.DeadLetterConfig.Arn), 'failure_to_dlq', 'undeliverable events', 'rule-target-dlq', t.line(p, 'DeadLetterConfig'));
@@ -111,7 +120,12 @@ export function links(t: Template): LinksReport {
           const local = spec.property ? t.refOf(p[spec.property]) : null;
           const name = spec.name!.replace(/\{(\w+)\}/g, (_m, k: string) => (k === spec.property && local ? local.name : arr(p[k], t).join(', ') || k));
           // a schedule belongs to the one event that declares it, so functions on the same rate do not share a node
-          const from = local?.logical_id ? { ...local, type: local.type ?? 'external' } : external(name, ev.Type.startsWith('Schedule') ? `${target.id}_${snake(evName)}` : undefined);
+          const sched = ev.Type.startsWith('Schedule');
+          // SAM names the rule or schedule it generates <Function><Event>
+          const more = sched
+            ? { key: `external:schedule:${t.stack}/${id}${evName}`, resource: construct(ev.Type === 'Schedule' ? 'AWS::Events::Rule' : 'AWS::Scheduler::Schedule', `${id}${evName}`), line: at(p, 'Schedule', line) }
+            : { key: `external:${ev.Type.toLowerCase()}:${t.stack}/${id}/${evName}`, resource: { provider: 'external', type: `SAM event ${ev.Type}`, stack: t.stack }, line: spec.property ? at(p, spec.property, line) : line };
+          const from = local?.logical_id ? { ...local, type: local.type ?? 'external' } : external(name, sched ? `${target.id}_${snake(evName)}` : undefined, more);
           add(from, target, spec.kind, ev.Type.startsWith('Schedule') ? '' : evName, src, line);
           if (isObj(p.DeadLetterConfig)) add(from, t.refOf(p.DeadLetterConfig.Arn), 'failure_to_dlq', 'undeliverable events', 'schedule-dlq', t.line(p, 'DeadLetterConfig'));
           break;
@@ -152,7 +166,7 @@ export function links(t: Template): LinksReport {
       }
       case 'AWS::Events::Rule': {
         const sched = t.str(p.ScheduleExpression);
-        const from = sched ? external(`Schedule ${sched}`, t.nodeId(id)) : busOf(p.EventBusName);
+        const from = sched ? external(`Schedule ${sched}`, t.nodeId(id), { key: `external:schedule:${t.stack}/${id}`, resource: construct(r.Type, id), line: at(p, 'ScheduleExpression', line) }) : busOf(p.EventBusName, t.lines.of(p, 'EventBusName'));
         const { label, attrs } = patternAttrs(p.EventPattern);
         for (const tg of asArray(p.Targets)) {
           if (!isObj(tg)) continue;
@@ -163,7 +177,7 @@ export function links(t: Template): LinksReport {
         break;
       }
       case 'AWS::Scheduler::Schedule': {
-        const from = external(`Schedule ${t.str(p.ScheduleExpression) ?? ''}`.trim(), t.nodeId(id));
+        const from = external(`Schedule ${t.str(p.ScheduleExpression) ?? ''}`.trim(), t.nodeId(id), { key: `external:schedule:${t.stack}/${id}`, resource: construct(r.Type, id), line: at(p, 'ScheduleExpression', line) });
         if (isObj(p.Target)) {
           add(from, t.refOf(p.Target.Arn), 'schedule', '', 'schedule-target', t.line(p, 'Target'));
           if (isObj(p.Target.DeadLetterConfig)) add(from, t.refOf(p.Target.DeadLetterConfig.Arn), 'failure_to_dlq', 'undeliverable events', 'schedule-dlq', t.line(p.Target, 'DeadLetterConfig'));
@@ -212,15 +226,20 @@ export function links(t: Template): LinksReport {
   }
 
   const list = [...out.values()];
-  for (const l of list) l.edge = { from: l.from.id, to: l.to.id, kind: l.kind, label: l.label, confidence: 'declared', ...(l.attrs ? { attrs: l.attrs } : {}), evidence: l.evidence };
-  const ext = new Map<string, End>();
-  for (const l of list) for (const e of [l.from, l.to]) if (e.external || !e.logical_id || (!t.resources[e.logical_id] && !t.implicit.has(e.logical_id))) ext.set(e.id, e);
+  for (const l of list) l.edge = { from: l.from.id, to: l.to.id, kind: l.kind, ...(l.label ? { label: l.label } : {}), confidence: 'declared', ...(l.attrs ? { attrs: l.attrs } : {}), evidence: l.evidence };
+  const ext = new Map<string, ExternalEnd>();
+  for (const l of list) for (const e of [l.from, l.to]) {
+    if (ext.has(e.id) || !(e.external || !e.logical_id || (!t.resources[e.logical_id] && !t.implicit.has(e.logical_id)))) continue;
+    // evidence: the line that names the endpoint, else the link's own (which can be in a state machine definition file)
+    ext.set(e.id, { ...e, node: externalNode(e, e.line ? t.evidence(e.line) : l.evidence[0]!, t.stack) });
+  }
   return { template: t.path, repo: t.repo.repo, ...(t.repo.commit ? { commit: t.repo.commit } : {}), links: list, external: [...ext.values()], gaps };
 }
 
 function subscriber(t: Template, s: Obj): End | null {
   const protocol = t.str(s.Protocol) ?? '';
   if (['lambda', 'sqs', 'firehose'].includes(protocol)) return t.refOf(s.Endpoint);
-  // email addresses, phone numbers and URLs are not copied into the graph
-  return external(`${protocol || 'unknown'} subscriber`);
+  // email addresses, phone numbers and URLs are not copied into the graph; one node per protocol and stack
+  const what = `${protocol || 'unknown'} subscriber`;
+  return external(what, undefined, { key: `external:${slug(what).replace(/_/g, '-')}:${t.stack}`, resource: { provider: 'external', type: what, stack: t.stack }, line: t.lines.of(s, 'Protocol') ?? t.line(s) });
 }

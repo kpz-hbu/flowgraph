@@ -211,7 +211,7 @@
       "additionalProperties": false,
       "properties": {
         "repo": { "type": "string", "minLength": 1 },
-        "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" },
         "path": { "type": "string", "minLength": 1 },
         "line": { "type": "integer", "minimum": 1 },
         "source": { "enum": ["template", "code", "config", "docs"] },
@@ -325,7 +325,7 @@
                 "properties": {
                   "repo": { "type": "string", "minLength": 1 },
                   "ref": { "type": "string" },
-                  "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+                  "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" },
                   "url": { "description": "Web URL of the repository; evidence becomes file and line links.", "type": "string", "pattern": "^https://" },
                   "include": { "type": "array", "items": { "type": "string" } },
                   "exclude": { "type": "array", "items": { "type": "string" } }

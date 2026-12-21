@@ -16,7 +16,7 @@ export interface FunctionAccess {
   env: EnvVar[];
   grants: Grant[];
 }
-export interface AccessReport { template: string; repo: string; commit?: string; functions: FunctionAccess[] }
+export interface AccessReport { template: string; repo: string; commit?: string; stack?: string; functions: FunctionAccess[] }
 
 const SECRET_NAME = new RegExp(catalogue.secret_names, 'i');
 function entropy(s: string) {
@@ -55,7 +55,7 @@ export function access(t: Template): AccessReport {
     else if (p.Role !== undefined && !role?.logical_id) f.role = t.str(p.Role) ?? 'unknown';
     functions.push(f);
   }
-  return { template: t.path, repo: t.repo.repo, ...(t.repo.commit ? { commit: t.repo.commit } : {}), functions };
+  return { template: t.path, repo: t.repo.repo, ...(t.repo.commit ? { commit: t.repo.commit } : {}), stack: t.stack, functions };
 }
 
 function codeDir(t: Template, id: string, r: Obj): string | null {

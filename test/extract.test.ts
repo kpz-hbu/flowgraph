@@ -159,6 +159,44 @@ describe('criterion 5 · links: event source mappings, rules, notifications, sub
     expect(find(p, 'sweep_schedule', sm, 'schedule')).toBeDefined();
   });
 
+  it('every endpoint the template does not define comes with a node to write, citing the line that names it', () => {
+    type Ext = End & { node: { id: string; key: string; resource: object; evidence: { line: number; quote: string }[] } };
+    const ext = (repo: string, file: string) => Object.fromEntries((tool('links', file, repo).external as Ext[]).map(e => [e.id, e.node]));
+    const ffx = ext('shop-fulfilment', F);
+    expect(Object.keys(ffx).sort()).toEqual(['default_event_bus', 'email_subscriber', 'shop_env_bus', 'shop_env_orders']);
+    expect(ffx.shop_env_bus).toMatchObject({ key: 'aws:events:event-bus:shop-<env>-bus', resource: { provider: 'aws', type: 'AWS::Events::EventBus', physical_name: 'shop-<env>-bus' } });
+    expect(ffx.shop_env_bus!.evidence[0]!.quote).toContain('"EventBusName"');
+    expect(ffx.default_event_bus).toMatchObject({ key: 'aws:events:event-bus:default', resource: { type: 'AWS::Events::EventBus', physical_name: 'default' } });
+    expect(ffx.email_subscriber).toMatchObject({ type: 'external', key: 'external:email-subscriber:shop-fulfilment-infra-fulfilment', resource: { provider: 'external', type: 'email subscriber' } });
+    expect(ffx.email_subscriber!.evidence[0]!.quote).toContain('"Protocol": "email"');
+    const opx = ext('shop-ops', 'cdk.out/ShopOpsStack.template.json');
+    expect(opx.hourly).toMatchObject({ key: 'external:schedule:ShopOpsStack/HourlyE5F7A3B1', resource: { provider: 'aws', type: 'AWS::Events::Rule', stack: 'ShopOpsStack', logical_id: 'HourlyE5F7A3B1' } });
+    expect(opx.hourly!.evidence[0]!.quote).toContain('ScheduleExpression');
+    const px = ext('parsers', 'template.yaml');
+    // SAM names the rule it generates for a Schedule event <Function><Event>
+    expect(px.every_event_function_nightly).toMatchObject({ key: 'external:schedule:parsers/EveryEventFunctionNightly', resource: { type: 'AWS::Events::Rule', logical_id: 'EveryEventFunctionNightly' } });
+    expect(px.every_event_function_nightly!.evidence[0]!.quote).toBe('Schedule: cron(0 2 * * ? *)');
+    expect(px.every_event_function_hourly!.resource).toMatchObject({ type: 'AWS::Scheduler::Schedule' });
+    expect(px.alexa_skill_amzn1_ask_skill_fixture).toMatchObject({ key: 'external:alexaskill:parsers/EveryEventFunction/Skill', resource: { provider: 'external', type: 'SAM event AlexaSkill' } });
+    // the state machine's own definition file is the evidence for a bucket its task names
+    expect(px.demo_archive).toMatchObject({ key: 'aws:s3:bucket:demo-archive', resource: { type: 'AWS::S3::Bucket' } });
+  });
+
+  it('a part written from resources, links and their external nodes passes check', () => {
+    const r = tool('resources', F, 'shop-fulfilment');
+    const l = tool('links', F, 'shop-fulfilment');
+    const g = {
+      schema: 'flowgraph/v1', meta: { part: true, extraction: { targets: [{ repo: 'shop-fulfilment', commit: 'c'.repeat(64) }], tools: { flowgraph: '1.0.0' }, coverage: { resources_seen: 0, resources_mapped: 0, gaps: 0 } } },
+      types: { ...catalogue.node_types, kinesis_stream: { label: 'Kinesis stream', icon: 'kinesis', color: 't-kinesis', role: 'queue' } }, kinds: catalogue.edge_kinds, groups: [{ id: 'main', title: 'Main' }],
+      nodes: [...r.resources.filter((x: { node?: unknown }) => x.node).map((x: { node: { type: string | null } }) => ({ ...x.node, type: x.node.type ?? 'kinesis_stream' })), ...l.external.map((x: { node: object }) => x.node)],
+      edges: l.links.map((x: Link) => x.edge),
+    };
+    writeFileSync(tmp + 'ff-links.part.yaml', stringify(g));
+    const c = run(['check', tmp + 'ff-links.part.yaml']);
+    expect(c.data.errors).toEqual([]);
+    expect(c.code).toBe(0);
+  });
+
   it('reports nothing it cannot resolve as a link', () => {
     for (const [repo, file] of [['shop-checkout', 'template.yaml'], ['shop-fulfilment', F], ['parsers', 'template.yaml']]) expect(tool('links', file!, repo!).gaps).toEqual([]);
   });
@@ -286,7 +324,7 @@ describe('code-refs', () => {
   });
   it('an inferred edge needs an IAM grant, an environment variable and an SDK call, and cites all three', () => {
     const r = refs('shop-checkout', 'template.yaml');
-    const edges = r.inferred.map((e: { from: string; to: string; kind: string; label: string }) => `${e.from}>${e.to} ${e.kind} ${e.label}`).sort();
+    const edges = r.inferred.map(({ edge: e }: { edge: { from: string; to: string; kind: string; label: string } }) => `${e.from}>${e.to} ${e.kind} ${e.label}`).sort();
     expect(edges).toEqual([
       'order_router_function>payment_queue sqs_message SendMessage',
       'place_order_function>orders_table data_read_write PutItem',
@@ -295,9 +333,28 @@ describe('code-refs', () => {
       'take_payment_function>orders_table data_read_write UpdateItem',
       'take_payment_function>shop_bus eventbridge_event PutEvents',
     ]);
-    const e = r.inferred.find((x: { to: string }) => x.to === 'receipts_bucket');
+    const e = r.inferred.find((x: { edge: { to: string } }) => x.edge.to === 'receipts_bucket').edge;
     expect(e.evidence.map((x: { source: string; path: string; line: number }) => `${x.source} ${x.path}:${x.line}`)).toEqual(['template template.yaml:177', 'template template.yaml:150', 'code src/send_receipt/app.py:11']);
     expect(r.unmatched).toEqual([]);
+  });
+  it('inferred edges are ready to write and pass the schema, and a target another repository defines gets a node', () => {
+    const r = refs('shop-checkout', 'template.yaml');
+    expect(Object.keys(r.inferred[0].edge).sort()).toEqual(['confidence', 'evidence', 'from', 'kind', 'label', 'to']);
+    expect(r.external).toEqual([expect.objectContaining({ id: 'shop_env_customers', node: {
+      id: 'shop_env_customers', type: 'dynamodb_table', name: 'shop-<env>-customers', key: 'aws:dynamodb:table:shop-<env>-customers',
+      resource: { provider: 'aws', type: 'AWS::DynamoDB::Table', physical_name: 'shop-<env>-customers' },
+      evidence: [expect.objectContaining({ path: 'template.yaml', line: 44, quote: 'CUSTOMERS_TABLE: !Sub shop-${Env}-customers' })],
+    } })]);
+    const g = {
+      schema: 'flowgraph/v1', meta: { part: true, extraction: { targets: [{ repo: 'shop-checkout', commit: 'c'.repeat(40) }], tools: { flowgraph: '1.0.0' }, coverage: { resources_seen: 0, resources_mapped: 0, gaps: 0 } } },
+      types: catalogue.node_types, kinds: catalogue.edge_kinds, groups: [{ id: 'main', title: 'Main' }],
+      nodes: [...tool('resources', 'template.yaml', 'shop-checkout').resources.filter((x: { node?: unknown }) => x.node).map((x: { node: object }) => x.node), ...r.external.map((x: { node: object }) => x.node)],
+      edges: r.inferred.map((x: { edge: object }) => x.edge),
+    };
+    writeFileSync(tmp + 'inferred.part.yaml', stringify(g));
+    const c = run(['check', tmp + 'inferred.part.yaml']);
+    expect(c.data.errors).toEqual([]);
+    expect(c.code).toBe(0);
   });
   it('a call without a matching grant is not inferred, and says what is missing', () => {
     const dir = tmp + 'no-grant/';
@@ -308,12 +365,12 @@ describe('code-refs', () => {
     const acc = run(['access', dir + 'template.yaml', '--root', dir]).data;
     writeFileSync(tmp + 'no-grant.access.json', JSON.stringify(acc));
     const r = run(['code-refs', dir, '--access', tmp + 'no-grant.access.json']).data;
-    expect(r.inferred.filter((e: { from: string }) => e.from === 'order_router_function')).toEqual([]);
+    expect(r.inferred.filter((e: { edge: { from: string } }) => e.edge.from === 'order_router_function')).toEqual([]);
     expect(r.unmatched).toContainEqual(expect.objectContaining({ function: 'OrderRouterFunction', operation: 'SendMessage', missing: ['IAM grant'] }));
   });
   it('follows CDK asset metadata to the handler code', () => {
     const r = refs('shop-ops', 'cdk.out/ShopOpsStack.template.json', ['--env', 'prod']);
-    expect(r.inferred).toMatchObject([{ from: 'replay_stuck_orders', to: 'shop_env_orders', label: 'Scan, UpdateItem', to_end: { key: 'aws:dynamodb:table:shop-<env>-orders' } }]);
+    expect(r.inferred).toMatchObject([{ edge: { from: 'replay_stuck_orders', to: 'shop_env_orders', label: 'Scan, UpdateItem' }, to: { key: 'aws:dynamodb:table:shop-<env>-orders' } }]);
   });
   it('--handler reads one file without the IAM and environment join', () => {
     const r = run(['code-refs', 'fixtures/cfn/shop-fulfilment', '--handler', 'fixtures/cfn/shop-fulfilment/src/notify/app.py']).data;
@@ -403,6 +460,7 @@ describe('coverage', () => {
     const r = run(['coverage', tmp + 'ops.yaml', scanTo('shop-ops')]);
     expect(r.code).toBe(0);
     expect(r.data).toMatchObject({ ok: true, resources_seen: 1, resources_mapped: 1, gaps: 2, ignored: 5, unexplained: [], counts_match: true });
+    expect(r.data.by_repo).toEqual({ 'shop-ops': { resources_seen: 1, resources_mapped: 1, gaps: 2 } });
   });
   it('lists a missing resource and an unexplained unsupported file, and exits 1', () => {
     writeFileSync(tmp + 'ops-missing.yaml', stringify(graphFor('shop-ops', 'cdk.out/ShopOpsStack.template.json', ['ReplayStuckOrders9A1E7F2C'])));
@@ -432,6 +490,18 @@ describe('coverage', () => {
     expect(r.items.find((i: { logical_id: string }) => i.logical_id === 'OrdersTable')).toMatchObject({ status: 'mapped', node: 'orders_table' });
     expect(r.ok).toBe(true);
     expect(r.resources_seen).toBe(13); // 15 resources including the implicit API, less 2 ignored
+  });
+  it('counts per repository, and a node only maps a resource of its own type', () => {
+    const ck = graphFor('shop-checkout', 'template.yaml');
+    const ops = graphFor('shop-ops', 'cdk.out/ShopOpsStack.template.json');
+    // a schedule node naming the rule's logical id does not map the function
+    ops.nodes.push({ id: 'x', type: 'external', name: 'x', key: 'external:x', resource: { provider: 'aws', type: 'AWS::Events::Rule', stack: 'ShopOpsStack', logical_id: 'ReplayStuckOrders9A1E7F2C' }, evidence: [] });
+    ops.nodes = ops.nodes.filter((n: { id: string }) => n.id !== 'replay_stuck_orders');
+    const g = { ...ck, nodes: [...ck.nodes, ...ops.nodes], meta: { ...ck.meta, extraction: { ...ck.meta.extraction, targets: [...ck.meta.extraction.targets, ...ops.meta.extraction.targets] } } };
+    writeFileSync(tmp + 'two.yaml', stringify(g));
+    const r = run(['coverage', tmp + 'two.yaml', scanTo('shop-checkout'), scanTo('shop-ops')]).data;
+    expect(r.by_repo).toEqual({ 'shop-checkout': { resources_seen: 13, resources_mapped: 13, gaps: 0 }, 'shop-ops': { resources_seen: 1, resources_mapped: 0, gaps: 0 } });
+    expect(r.unexplained.map((i: { logical_id?: string; path: string }) => i.logical_id ?? i.path)).toEqual(['ReplayStuckOrders9A1E7F2C', 'infra/alerts.tf', 'reports/cdk.json']);
   });
 });
 

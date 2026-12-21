@@ -18,8 +18,18 @@ export interface CoverageReport {
   /** meta.extraction.coverage as written in the graph, and whether it matches these counts. */
   declared?: { resources_seen: number; resources_mapped: number; gaps: number };
   counts_match?: boolean;
+  /** The same counts per repository, to copy into each partial file's meta.extraction.coverage. */
+  by_repo: Record<string, Counts>;
   items: CoverageItem[];
 }
+
+export interface Counts { resources_seen: number; resources_mapped: number; gaps: number }
+/** resources_seen: template resources of a type that is not ignored (SAM's implicit APIs included); gaps: gap items, unsupported files included. */
+const counts = (items: CoverageItem[]): Counts => ({
+  resources_seen: items.filter(i => i.logical_id && i.status !== 'ignored').length,
+  resources_mapped: items.filter(i => i.status === 'mapped').length,
+  gaps: items.filter(i => i.status === 'gap').length,
+});
 
 export function coverage(g: SourceGraph, scans: ScanReport[]): CoverageReport {
   const items: CoverageItem[] = [];
@@ -42,23 +52,23 @@ export function coverage(g: SourceGraph, scans: ScanReport[]): CoverageReport {
         const ignored = catalogue.ignored[type];
         if (ignored) { items.push({ ...base, status: 'ignored', reason: ignored }); continue; }
         const key = t.key(id);
-        const node = g.nodes.find(n => (n.resource?.logical_id === id && (n.resource.stack === t.stack || n.evidence?.some(e => e.repo === s.repo && e.path === f.path))) || (key && n.key === key));
+        const node = g.nodes.find(n => (n.resource?.logical_id === id && n.resource.type === type && (n.resource.stack === t.stack || n.evidence?.some(e => e.repo === s.repo && e.path === f.path))) || (key && n.key === key));
         if (node) { items.push({ ...base, status: 'mapped', node: node.id }); continue; }
         const gap = gapFor(s.repo, f.path, id);
         items.push({ ...base, status: gap ? 'gap' : 'unexplained', reason: gap?.text ?? (t.nodeType(id) ? 'not in the graph' : `type ${type} is not in the catalogue; map it to a node or list it as a gap`) });
       }
     }
   }
-  const count = (st: Status) => items.filter(i => i.status === st).length;
-  const seen = items.filter(i => i.logical_id && i.status !== 'ignored').length;
-  const mapped = count('mapped');
-  const gapCount = items.filter(i => i.status === 'gap').length;
+  const { resources_seen: seen, resources_mapped: mapped, gaps: gapCount } = counts(items);
+  const by_repo: Record<string, Counts> = {};
+  for (const r of [...new Set(items.map(i => i.repo))]) by_repo[r] = counts(items.filter(i => i.repo === r));
   const declared = g.meta?.extraction?.coverage;
   const unexplained = items.filter(i => i.status === 'unexplained');
   return {
     ok: unexplained.length === 0,
-    resources_seen: seen, resources_mapped: mapped, gaps: gapCount, ignored: count('ignored'), unexplained,
+    resources_seen: seen, resources_mapped: mapped, gaps: gapCount, ignored: items.filter(i => i.status === 'ignored').length, unexplained,
     ...(declared ? { declared, counts_match: declared.resources_seen === seen && declared.resources_mapped === mapped && declared.gaps === gapCount } : {}),
+    by_repo,
     items,
   };
 }

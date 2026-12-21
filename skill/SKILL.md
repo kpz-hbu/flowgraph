@@ -15,7 +15,7 @@ Every tool prints JSON to stdout, reads local paths only, and exits non-zero on 
 2. Run `scan` on every repository. Each infrastructure file it finds ends up parsed, or listed in `meta.extraction.gaps` with its reason.
 3. Prefer declared links (`links`). Add an inferred edge only when an IAM grant, an environment variable and an SDK call agree (`code-refs` lists these under `inferred`), and cite all three.
 4. Never add a resource, name or link without a source. An `assumed` edge needs an entry in `meta.assumptions`.
-5. Use template physical names for `name`. Derive ids from logical ids in snake_case (`resources` prints them), so a rerun gives the same ids.
+5. Use template physical names for `name`; when CloudFormation generates the name, `resources` uses the logical id. Derive ids from logical ids in snake_case (`resources` prints them; for `cdk.out` templates it drops the 8-character hash CDK appends), so a rerun gives the same ids.
 6. Replace account ids and environment names in physical names with `<acct>` and `<env>`. Never copy environment variable values that look like secrets. The tools do both for you; pass `--env <name,…>` when a template spells an environment name literally (`shop-prod-orders`).
 7. Set `spine` on a write into a store only when that store's stream or event starts the next step. Give entry points outside the main path their own group.
 8. Run `check` until it reports no errors. Run `coverage` and map or explain every resource it lists.
@@ -27,7 +27,8 @@ Every tool prints JSON to stdout, reads local paths only, and exits non-zero on 
 Stop, list the case in the report, and do not guess when:
 
 - a repository cannot be read, or cannot be pinned to a commit;
-- a stack exists only as CDK code with no synthesized `cdk.out` committed (`scan` reports it as `unsupported`, tool `cdk`);
+- the ref you were given does not exist in a repository (see "1 · Pin");
+- a stack exists only as CDK code with no synthesized `cdk.out` committed (`scan` reports it as `unsupported`, tool `cdk`). If no one can answer, list it as a gap, ask in the report, and go on with the rest;
 - a link can only be guessed. You may draw it as `assumed` only when you can say why in `meta.assumptions`; otherwise it is a question in the report.
 
 ## Deliverables
@@ -44,10 +45,11 @@ In the folder you were given (or the current one):
 Start the viewer first, before you write anything, and give the user its address:
 
 ```sh
-flowgraph serve parts/ graph.yaml --port 0 &     # first line of output: {"ok":true,"url":"http://127.0.0.1:<port>/",…}
+flowgraph serve parts/ graph.yaml --port 0 > work/serve.json 2> work/serve.log &
+# work/serve.json, first line: {"ok":true,"url":"http://127.0.0.1:<port>/",…}; notices go to serve.log
 ```
 
-It watches `parts/` and `graph.yaml` even before they exist, and redraws a file within a second of each save, so the user watches the graph grow. Save each partial file after every step below, not only at the end. A file with check errors shows its report on the page and keeps its last valid drawing. Stop the server (`kill %1`) when you hand over, unless the user wants to keep it.
+Create `work/` first. It watches `parts/` and `graph.yaml` even before they exist, and redraws a file within a second of each save, so the user watches the graph grow. Save each partial file after every step below, not only at the end: the nodes after step 3, the edges after step 4, the shaping after step 5. Do not generate all parts in one go at the end. A file with check errors shows its report on the page and keeps its last valid drawing. Stop the server (`kill %1`) when you hand over, unless the user wants to keep it.
 
 ## Workflow
 
@@ -55,7 +57,9 @@ Repeat steps 3 to 6 until `check` passes and `coverage` lists nothing unexplaine
 
 ### 1 · Pin
 
-For each repository: `git -C <repo> rev-parse HEAD` (and the ref you were given). Record `{repo, ref, commit, url}` in each part's `meta.extraction.targets`. `repo` is the repository's folder name unless you were given another name; pass `--repo <name>` to every tool if so.
+For each repository: `git -C <repo> rev-parse --verify <ref>^{commit}` for the ref you were given, and check that the working tree is at that commit (`git -C <repo> rev-parse HEAD`); the tools read the files as they are on disk. Record `{repo, ref, commit, url}` in each part's `meta.extraction.targets`. `repo` is the repository's folder name unless you were given another name; pass `--repo <name>` to every tool if so.
+
+If the ref does not exist, or the working tree is at another commit, do not pick a ref yourself: stop and ask which ref to read. If no one can answer (you run unattended), read HEAD, record the branch you actually read as `ref`, and make it the first question in the report, naming both the ref you were given and the one you read. Never check out another ref in a repository you were given.
 
 ### 2 · Scan
 
@@ -75,16 +79,16 @@ flowgraph code-refs <repo> --access work/<repo>.access.json      > work/<repo>.c
 flowgraph sfn       <repo>/<template> --root <repo> --id <StateMachineLogicalId>   # optional: the states, if you need them
 ```
 
-Use the same `--root` and `--env` for every call on a repository. With several templates in one repository, give each output file its own name.
+Use the same `--root` and `--env` for every template call on a repository (`code-refs` takes neither; it reads both from the access file). With several templates in one repository, give each output file its own name. `scan` and `resources` can count differently: SAM creates an API (`ServerlessRestApi`, `ServerlessHttpApi`) for functions with `Api` or `HttpApi` events and no `RestApiId`; it is not in the template, `resources` lists it with `implicit: true`, and it is a node like any other.
 
-- `resources`: one row per resource. A row with `node` is a node to write; copy `node` as it is (`id`, `type`, `name`, `key`, `resource`, `evidence`). A row with `ignored` (IAM roles and policies, log groups, permissions, versions, aliases, layers, alarms, and resources drawn as edges such as rules and event source mappings) is not a node. A row whose `node.type` is `null` is a resource type the catalogue does not map (for example `AWS::Kinesis::Stream`): add a type for it to `types` (see "Types and kinds") and draw it, or list it as a gap.
-- `links`: declared edges. Each link has `edge` (copy it, with `confidence: declared` and its evidence), and `from` and `to` endpoints. An endpoint with `external: true` or without `logical_id` is not defined in this template: a resource from another repository (it has a `key`), the default event bus, a schedule, or an outside system (`type: external`). Write a node for each such endpoint too (see "Nodes that another repository defines"). `gaps` lists links the tool could not resolve; read the cited line and decide.
-- `access`: per function, environment variables (`value`, and `ref` when it names a template resource) and IAM grants. Secrets are already `redacted`.
-- `code-refs`: SDK calls per handler. `inferred[]` are edges where grant, variable and call agree; copy each with `confidence: inferred` and its three evidence entries. `unmatched[]` are calls missing a signal; they are not edges. Mention the ones that look like real data flow in the report.
+- `resources`: one row per resource. A row with `node` is a node to write; copy `node` as it is (`id`, `type`, `name`, `key`, `resource`, `evidence`). A row with `ignored` (IAM roles and policies, log groups, permissions, versions, aliases, layers, alarms, and resources drawn as edges such as rules and event source mappings) is not a node. A row whose `node.type` is `null` is a resource type the catalogue does not map (for example `AWS::Kinesis::Stream`): add a type for it to `types` (see "Types and kinds"), set the node's `type` to it, and draw it; or list the resource as a gap.
+- `links`: declared edges. Each link has `edge`, the edge to write: copy it as it is (it already has `confidence: declared` and its evidence). The link's own `from` and `to` describe the endpoints; they are not edge fields. `external[]` lists every endpoint this template refers to but does not define, each with `node`, the node to write: copy it as it is (see "Nodes this template does not define"). `gaps` lists links the tool could not resolve; read the cited line and decide.
+- `access`: `functions[]`, each with `env[]` (`name`, `value`, and `ref`, the endpoint, when it names a resource) and `grants[]` (`actions`, and `resources[]` with `text` and `end`, the endpoint). Secret values are already `redacted`.
+- `code-refs`: SDK calls per handler (Python boto3 and JavaScript or TypeScript AWS SDK v3). `inferred[]` are edges where grant, variable and call agree; copy each item's `edge` as it is (it has `confidence: inferred` and the three evidence entries). As in `links`, the item's `from` and `to` describe the endpoints, and `external[].node` is a node to write for each target the template does not define. `unmatched[]` are calls missing a signal; they are not edges. Mention the ones that look like real data flow in the report.
 
 ### 4 · Link
 
-Write the edges: every `links` edge, then every `code-refs` inferred edge. An edge already declared (same `from`, `to`, `kind`) needs no inferred copy. For a link no template states and no three signals support, either leave it out and ask, or draw it as `confidence: assumed` with an assumption:
+Write the edges: every `links` edge, then every `code-refs` inferred edge. An edge already declared (same `from`, `to`, `kind`) needs no inferred copy. Write the nodes: every `resources` row with `node`, then every `external[].node` from `links` and `code-refs` (once per id). For a link no template states and no three signals support, either leave it out and ask, or draw it as `confidence: assumed` with an assumption:
 
 ```yaml
 meta:
@@ -94,10 +98,10 @@ meta:
 
 ### 5 · Shape one partial file per repository
 
-Write `parts/<repo>.part.yaml` and save it. Its skeleton:
+Write `parts/<repo>.part.yaml` and save it. You may write it as JSON instead (`parts/<repo>.part.json`); the tools read both. Its skeleton:
 
 ```yaml
-# yaml-language-server: $schema=<flowgraph>/schema/flowgraph.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kpz-hbu/flowgraph/main/schema/flowgraph.schema.json   # optional
 schema: flowgraph/v1
 meta:
   title: <system> data flow                # the same title in every part; merge keeps the first
@@ -107,7 +111,7 @@ meta:
   extraction:
     targets: [{repo: <repo>, ref: <ref>, commit: <sha>, url: <https URL if known>}]
     tools: {flowgraph: <flowgraph --version>}
-    coverage: {resources_seen: 0, resources_mapped: 0, gaps: 0}   # filled in from coverage in step 6
+    coverage: {resources_seen: 0, resources_mapped: 0, gaps: 0}   # zeros until step 6 gives the counts
     gaps: []
   assumptions: []
 icons: aws
@@ -126,21 +130,24 @@ edges: […]
 
 Shaping, which is your judgement:
 
-- **Main journey.** Find the path the data takes from its main entry point to its last store or system. Nodes on it stay in `main`. Put other entry points (ops tools, scheduled jobs, admin APIs) in their own group with `group: side` on the node, or a tag and a `group_rules` entry. Dead-letter queues go with their owner automatically.
-- **spine.** On a write into a table or bucket, set `spine: true` only when that store's stream or notification starts the next step on the main journey (`place_order -> orders_table` when `orders_table`'s stream triggers the router). Writes that trigger nothing stay without it, and are drawn as small chips under the writer.
+- **Main journey.** Find the path the data takes from its main entry point to its last store or system. Nodes on it stay in `main`. Put other entry points (ops tools, scheduled jobs, admin APIs) in their own group with `group: side` on the node, or a tag and a `group_rules` entry. A schedule that starts a side job goes in the side group with it.
+- **Errors.** A dead-letter queue with one owner (one failure edge into it) is drawn in its owner's group automatically; tag it with the `area` of the step it protects (a rule target DLQ: the area of the rule's target), not `errors`. The `err` group is for the rest of the failure path: DLQs shared by several owners, alert topics, and functions that only handle failures. Tag those `area: errors`. A group with no nodes is not drawn; leave it in.
+- **spine.** On a write into a table, bucket or stream, set `spine: true` only when that store's stream or notification starts the next step on the main journey (`place_order -> orders_table` when `orders_table`'s stream triggers the router). Writes that trigger nothing stay without it, and are drawn as small chips under the writer.
 - **Channels.** If one bus carries several unrelated event types, set `split_by: channel` on the bus node and a short `channel` on every edge into and out of it (`channel: payment`), so the bus is drawn once per event type.
-- **Labels.** Keep the labels the tools give; shorten one only when it is longer than about 40 characters.
-- **tags.** Add `tags: {repo: <repo>}` and an `area` that names the step (`checkout`, `payment`); they feed search, filters and group rules.
+- **Labels.** Keep the labels the tools give. You may shorten one that is longer than about 40 characters, keeping what identifies it (the event type, the route); you never have to. Never write an empty label (`label: ""`); leave the field out.
+- **tags.** Add `tags: {repo: <repo>}` and an `area` that names the step (`checkout`, `payment`); they feed search, filters and group rules. A node another repository defines gets no tags and no `group` in this part: the defining repository's part sets them, and `merge` reports a conflict when two parts disagree.
 
-**Types and kinds.** Copy the types and kinds you use from `flowgraph schema --only catalogue` (`node_types`, `edge_kinds`). For a resource type the catalogue does not map, define a type with an icon and colour from these lists:
+**Types and kinds.** Copy all `node_types` and `edge_kinds` from `flowgraph schema --only catalogue` into every part, unchanged, even the ones a part does not use; the page lists only the types in use, and identical definitions never conflict in `merge`. For a resource type the catalogue does not map, define a type with an icon and colour from these lists, and add the same definition to every part:
 
 - icons: `lambda sfn sqs sns eb ddb s3 apigw aurora rds ses sftp lake kinesis firehose appsync cognito client ext chat user server`
 - colours: `t-lambda t-sf t-sqs t-sns t-bus t-ddb t-s3 t-api t-dlq t-ext t-kinesis`, or `{light: "#rrggbb", dark: "#rrggbb"}`
 - roles: `compute store queue bus dead_letter external`; add `copy: per_use` for a store that should be drawn once per reader or writer.
 
+For a Kinesis stream (`AWS::Kinesis::Stream`): `kinesis_stream: {label: Kinesis stream, icon: kinesis, color: t-kinesis, role: queue}`. Its consumers read it in order through event source mappings, like a queue; the catalogue's `kinesis_stream` edge kind already exists.
+
 Use the same type and kind definitions in every part, or `merge` reports a conflict.
 
-**Nodes that another repository defines.** When an endpoint has a `key` but no `logical_id` from this repository, write it as a node with the endpoint's `id`, `name`, `type` and `key`, a `resource` with `provider`, the AWS resource type it must have, and `physical_name`, and evidence from the line that names it:
+**Nodes this template does not define.** `links` and `code-refs` print a ready node under `external[].node` for each of them; copy it. There are two kinds. A resource from another repository, or the default event bus, keeps its provider key, a `resource` with `provider`, its AWS type and `physical_name` (its stack and logical id are not known here), and evidence from the line that names it:
 
 ```yaml
 - id: shop_env_customers
@@ -151,21 +158,27 @@ Use the same type and kind definitions in every part, or `merge` reports a confl
   evidence: [{repo: shop-checkout, commit: <sha>, path: template.yaml, line: 44, source: template, quote: "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"}]
 ```
 
-`merge` joins it to the node the defining repository writes. If no target defines it, it stays as it is and the report says it is outside the targets. Outside systems with no key (schedules, an email subscriber, a web shop) are `type: external` nodes; their evidence is the line that mentions them.
+`merge` joins it to the node the defining repository writes. If no target defines it, it stays as it is and the report says it is outside the targets.
+
+An outside system (a schedule, an email subscriber, a SAM event source such as an Alexa skill) is a `type: external` node with a key built from the construct that declares it, so a rerun gives the same key: `external:schedule:<stack>/<LogicalId>` for a rule or schedule (for a SAM `Schedule` event, the `<Function><Event>` rule SAM generates), `external:email-subscriber:<stack>` for an SNS subscriber, `external:<eventtype>:<stack>/<Function>/<Event>` for other SAM events. An endpoint read from `Fn::ImportValue` gets `aws:cloudformation:export:<name>`; replace its `key`, `type` and `resource` with those of the resource that the exporting repository's `resources` lists under `exports[]`, so `merge` joins them. If you add an outside system no tool printed (a web shop that calls the API), write the node yourself in the same form, with `resource: {provider: external, type: <what it is>}`; it needs an `assumed` edge and an assumption.
 
 After writing a part, run `flowgraph check parts/<repo>.part.yaml --text` and fix every error. Errors give `file:line:column`, the rule and the path.
 
 ### 6 · Merge and check
 
 ```sh
-flowgraph merge parts/*.part.yaml -o graph.yaml        # prints joined nodes and conflicts
+flowgraph merge parts/*.part.* -o graph.yaml           # prints joined nodes and conflicts
 flowgraph check graph.yaml --text
 flowgraph coverage graph.yaml work/*.scan.json
 ```
 
 - `merge` joins nodes by `key`, rewrites edges and assumptions to the merged ids, and lists `conflicts`: a type, kind or group defined differently in two parts, a node field that differs, or one id used for two different resources (it renames one). Fix conflicts in the parts and merge again. Never edit `graph.yaml` by hand; it is rebuilt from the parts.
 - `coverage` lists every template resource and unsupported file with a status: `mapped`, `ignored`, `gap` (explained by a `meta.extraction.gaps` entry) or `unexplained`, and exits 1 while anything is unexplained. Map each unexplained resource to a node, or add a gap with its reason (`{repo, path, resource: <LogicalId>, text}`; for a file, leave out `resource`). Run it from the folder where you ran `scan`.
-- Copy coverage's per-repository counts into each part's `meta.extraction.coverage` (`resources_seen`, `resources_mapped`, `gaps`), merge again, and check that `coverage graph.yaml …` reports `counts_match: true`.
+- The counts take two passes, because `coverage` needs the merged graph and each part records its own counts:
+  1. Write each part with `coverage: {resources_seen: 0, resources_mapped: 0, gaps: 0}`, merge, and run `coverage` until nothing is unexplained.
+  2. Copy `by_repo.<repo>` from the coverage output into that repository's part as `meta.extraction.coverage`, merge again, and run `coverage` once more: it must report `counts_match: true` (merge sums the parts).
+
+  `resources_seen` is the number of template resources whose type is not ignored, SAM's implicit APIs included (ignored types are listed under `ignored`); `resources_mapped` is how many of them are nodes; `gaps` is how many items a `meta.extraction.gaps` entry explains, unsupported files included, so `gaps` can be larger than `resources_seen - resources_mapped`.
 
 Repeat from step 3 for whatever is still wrong.
 

@@ -22,7 +22,7 @@
     "eventbridge_event": { "label": "EventBridge event", "color": "k3", "triggers": true, "description": "PutEvents, or a rule on a bus that targets a resource." },
     "schedule": { "label": "Schedule", "color": "k3", "line": "dashed", "triggers": true, "description": "A scheduled rule or EventBridge Scheduler schedule." },
     "dynamodb_stream": { "label": "DynamoDB stream", "color": "k4", "triggers": true, "description": "An event source mapping on a table stream." },
-    "kinesis_stream": { "label": "Kinesis stream", "color": "k4", "triggers": true, "description": "An event source mapping on a Kinesis stream." },
+    "kinesis_stream": { "label": "Kinesis stream", "color": "k4", "triggers": true, "description": "Records put into a Kinesis stream, or read from it by an event source mapping." },
     "failure_to_dlq": { "label": "Failure → DLQ", "color": "k5", "line": "dashed", "failure": true, "cross_group": "link", "description": "Failed invocations or deliveries go to a dead-letter queue or an on-failure destination." },
     "data_read_write": { "label": "Data read / write", "color": "k7", "line": "dotted", "description": "A read or write that does not trigger anything by itself." }
   },
@@ -113,7 +113,7 @@
     "eventbridge": { "type": "eventbridge_bus", "kind": "eventbridge_event", "params": ["EventBusName"], "iam": "events" },
     "lambda": { "type": "lambda", "kind": "invocation_or_api_call", "params": ["FunctionName"], "iam": "lambda" },
     "sfn": { "type": "step_function", "kind": "invocation_or_api_call", "params": ["stateMachineArn"], "iam": "states" },
-    "kinesis": { "type": null, "kind": "data_read_write", "params": ["StreamName", "StreamARN"], "iam": "kinesis" }
+    "kinesis": { "type": null, "kind": "kinesis_stream", "params": ["StreamName", "StreamARN"], "iam": "kinesis" }
   },
   "sdk_aliases": {
     "dynamodb": ["dynamodb", "client-dynamodb", "lib-dynamodb"],

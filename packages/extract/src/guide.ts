@@ -18,10 +18,10 @@ meta:
     gaps: [{repo: <name>, path: <file>, resource: <LogicalId>, text: <why it is not drawn>}]
   assumptions: [{id: a1, text: <what is assumed and why>, affects: [<from>><to>]}]
 icons: aws
-types: {...}    # copy from the catalogue's node_types, only the ones used
-kinds: {...}    # copy from the catalogue's edge_kinds, only the ones used
-groups: [{id: main, title: "Main journey", arrange: stack}, {id: side, title: "Other entry points", arrange: row}]
-group_rules: [{group: main}]
+types: {...}    # copy all of the catalogue's node_types, plus a type for each resource type it does not map
+kinds: {...}    # copy all of the catalogue's edge_kinds
+groups: [{id: main, title: "Main journey", arrange: stack}, {id: side, title: "Other entry points", arrange: row}, {id: err, title: "Errors & alerts", arrange: row}]
+group_rules: [{when: {area: errors}, group: err}, {group: main}]
 nodes: [...]
 edges: [...]
 \`\`\`
@@ -38,14 +38,14 @@ edges: [...]
 | \`evidence\` | At least one \`{repo, commit, path, line, source, quote}\`. \`source\` is template, code, config or docs. |
 | \`group\` | Optional; otherwise the first matching \`group_rules\` entry. |
 
-A resource defined in another repository is still a node in this partial file, with the same \`key\` the other repository gives it, evidence from where this repository refers to it (an environment variable, a grant, an ARN), and a \`resource\` with only \`provider\`, \`type\` and \`physical_name\`: its stack and logical id are not known here. \`merge\` joins it to the defining node. Systems outside every target are nodes of type \`external\`.
+A resource defined in another repository is still a node in this partial file, with the same \`key\` the other repository gives it, evidence from where this repository refers to it (an environment variable, a grant, an ARN), and a \`resource\` with only \`provider\`, \`type\` and \`physical_name\`: its stack and logical id are not known here. \`merge\` joins it to the defining node. Systems outside every target (a schedule, an email subscriber, a SAM event source) are nodes of type \`external\` with a \`key\` such as \`external:schedule:<stack>/<LogicalId>\`. \`links\` and \`code-refs\` print a ready node for every endpoint they find under \`external[].node\`; copy it. Write one yourself, in the same form, only for an outside system no tool names, with an \`assumed\` edge.
 
 ## Edges
 
 | Field | Rule |
 | --- | --- |
-| \`from\`, \`to\`, \`kind\` | Node ids and a kind from \`kinds\`. |
-| \`label\` | Short: an event pattern, an operation, a route. |
+| \`from\`, \`to\`, \`kind\` | Node ids and a kind from \`kinds\`. Copy \`links[].edge\` and \`code-refs\` \`inferred[].edge\` as they are; the items' own \`from\` and \`to\` are endpoint descriptions, not edge fields. |
+| \`label\` | Short: an event pattern, an operation, a route. Leave it out when it would be empty. |
 | \`confidence\` | \`declared\` when a template states the link (\`links\` output), \`inferred\` when an IAM grant, an environment variable and an SDK call agree (\`code-refs\` output), \`assumed\` otherwise. Required on every edge. |
 | \`evidence\` | At least one entry; an inferred edge cites all three signals. |
 | \`spine\` | Only on a write into a store whose stream or event starts the next step. |

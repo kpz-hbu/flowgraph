@@ -5,7 +5,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 import { catalogue } from './catalogue.ts';
 import { pluginFor, type CodePlugin, type SdkCall } from './code/index.ts';
 import type { AccessReport, EnvVar, FunctionAccess, Grant } from './access.ts';
-import { endFromArn, evidenceAt, externalEnd, relPath, repoFor, type End, type Evidence, type Repo } from './template.ts';
+import { endFromArn, evidenceAt, externalEnd, externalNode, relPath, repoFor, type End, type Evidence, type ExternalNode, type Repo } from './template.ts';
 
 export interface CallRow extends SdkCall {
   file: string;
@@ -20,15 +20,18 @@ export interface HandlerRefs {
   files: string[]; scanned: 'imports' | 'folder';
   calls: CallRow[];
 }
+/** Like a `links` link: `from` and `to` are the endpoints, `edge` is the edge to write. */
 export interface InferredEdge {
-  from: string; to: string; kind: string; label: string; confidence: 'inferred';
+  from: End; to: End; kind: string; label: string; confidence: 'inferred';
   evidence: Evidence[];
-  from_end: End; to_end: End;
+  edge: { from: string; to: string; kind: string; label: string; confidence: 'inferred'; evidence: Evidence[] };
 }
 export interface CodeRefsReport {
   repo: string; commit?: string; plugins: string[];
   handlers: HandlerRefs[];
   inferred: InferredEdge[];
+  /** Targets of inferred edges that the function's template does not define, with the node to write (as in `links`). */
+  external: (End & { node: ExternalNode })[];
   /** Calls where IAM, environment variable and SDK call do not all agree; never drawn as inferred. */
   unmatched: { function?: string; file: string; line: number; service: string; operation: string; missing: string[] }[];
 }
@@ -112,6 +115,7 @@ export function codeRefs(repoPath: string, opts: { handlers?: string[]; access?:
   const repo: Repo = repoFor(repoPath, { root: repoPath, repo: opts.repo, commit: opts.commit });
   const handlers: HandlerRefs[] = [];
   const inferred = new Map<string, InferredEdge>();
+  const external = new Map<string, End & { node: ExternalNode }>();
   const unmatched: CodeRefsReport['unmatched'] = [];
   const texts = new Map<string, string[]>();
   const ev = (abs: string, line: number): Evidence => {
@@ -119,7 +123,7 @@ export function codeRefs(repoPath: string, opts: { handlers?: string[]; access?:
     return evidenceAt(repo, relPath(repo, abs), texts.get(abs)!, line, 'code');
   };
 
-  const scan = (abs: string, handler: string | null, runtime: string | null, fn?: FunctionAccess, template?: string) => {
+  const scan = (abs: string, handler: string | null, runtime: string | null, fn?: FunctionAccess, template?: string, stack?: string) => {
     const isDir = statSync(abs).isDirectory();
     const p = pluginFor(runtime, isDir ? undefined : abs);
     const row: HandlerRefs = { ...(fn ? { function: fn.logical_id, id: fn.id } : {}), ...(template ? { template } : {}), code: relPath(repo, abs), handler, runtime, plugin: p?.id ?? null, files: [], scanned: 'imports', calls: [] };
@@ -147,7 +151,9 @@ export function codeRefs(repoPath: string, opts: { handlers?: string[]; access?:
           if (prev) {
             if (!prev.label.split(', ').includes(c.operation)) prev.label += ', ' + c.operation;
             for (const e of evs) if (!prev.evidence.some(x => x.path === e.path && x.line === e.line)) prev.evidence.push(e);
-          } else inferred.set(k, { from: fn.id, to: target.id, kind: spec.kind, label: c.operation, confidence: 'inferred', evidence: evs, from_end: { id: fn.id, name: fn.name, type: 'lambda', logical_id: fn.logical_id, key: fn.key ?? undefined }, to_end: target });
+          } else inferred.set(k, { from: { id: fn.id, name: fn.name, type: 'lambda', logical_id: fn.logical_id, key: fn.key ?? undefined }, to: target, kind: spec.kind, label: c.operation, confidence: 'inferred', evidence: evs, edge: null as never });
+          // the variable that names it is the evidence for a resource another repository defines
+          if (target.external && !external.has(target.id)) external.set(target.id, { ...target, node: externalNode(target, env.evidence, stack ?? repo.repo) });
         } else {
           unmatched.push({ function: fn.logical_id, file: call.file, line: c.line, service: c.service, operation: c.operation,
             missing: [...(!c.resource ? ['resource argument'] : []), ...(c.resource && !env ? ['environment variable'] : []), ...(!grant ? ['IAM grant'] : [])] });
@@ -159,12 +165,15 @@ export function codeRefs(repoPath: string, opts: { handlers?: string[]; access?:
   for (const a of opts.access ?? []) for (const fn of a.functions) {
     if (!fn.code || fn.code === 'inline') continue;
     const abs = resolve(repo.root, fn.code);
-    if (existsSync(abs)) scan(abs, fn.handler, fn.runtime, fn, a.template);
+    if (existsSync(abs)) scan(abs, fn.handler, fn.runtime, fn, a.template, a.stack);
   }
   for (const h of opts.handlers ?? []) {
     const abs = resolve(h);
     if (!existsSync(abs)) throw new Error(`handler path ${h} does not exist`);
     scan(abs, null, null);
   }
-  return { repo: repo.repo, ...(repo.commit ? { commit: repo.commit } : {}), plugins: ['python-boto3', 'js-aws-sdk-v3'], handlers, inferred: [...inferred.values()], unmatched };
+  const edges = [...inferred.values()];
+  // evidence is shared with the item, so the edge stays complete when a later call adds to it
+  for (const e of edges) e.edge = { from: e.from.id, to: e.to.id, kind: e.kind, label: e.label, confidence: 'inferred', evidence: e.evidence };
+  return { repo: repo.repo, ...(repo.commit ? { commit: repo.commit } : {}), plugins: ['python-boto3', 'js-aws-sdk-v3'], handlers, inferred: edges, external: [...external.values()], unmatched };
 }

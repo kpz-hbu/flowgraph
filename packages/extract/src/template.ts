@@ -118,7 +118,15 @@ export interface End {
   external?: boolean;
   import?: string;
   pattern?: boolean;
+  /** For an endpoint this template does not define: the node's resource, when known better than from the key. */
+  resource?: NodeResource;
+  /** The line that names the endpoint, for its node's evidence. */
+  line?: number;
 }
+
+export interface NodeResource { provider: string; type: string; stack?: string; logical_id?: string; physical_name?: string }
+/** A node ready to write, for an endpoint the template refers to but does not define. */
+export interface ExternalNode { id: string; type: string | null; name: string; key: string; resource: NodeResource; evidence: Evidence[] }
 
 export class Template {
   readonly abs: string;
@@ -450,7 +458,27 @@ export function endFromArn(s: string): End | null {
   return externalEnd(spec.type, name);
 }
 
-export const DEFAULT_BUS: End = { id: 'default_event_bus', name: 'default event bus', type: 'eventbridge_bus', key: 'aws:events:event-bus:default', external: true };
+export const DEFAULT_BUS: End = { id: 'default_event_bus', name: 'default event bus', type: 'eventbridge_bus', key: 'aws:events:event-bus:default', external: true, resource: { provider: 'aws', type: 'AWS::Events::EventBus', physical_name: 'default' } };
+
+const KEY_TYPES: [string, string][] = [
+  ...Object.entries(catalogue.resources).map(([type, c]) => [c.key.replace('{name}', ''), type] as [string, string]),
+  ['aws:kinesis:stream:', 'AWS::Kinesis::Stream'],
+];
+/** The AWS resource type a key belongs to (the first catalogue entry with that key pattern). */
+export const awsTypeForKey = (key: string): string | undefined => KEY_TYPES.find(([p]) => key.startsWith(p))?.[1];
+
+/**
+ * The node to write for an endpoint the template refers to but does not define. A resource from another repository
+ * keeps its key, so merge joins it to the defining repository's node; an outside system without a key (a schedule, a
+ * subscriber, a SAM event source) gets `external:<what>:<stack>/<LogicalId>` from the construct that declares it.
+ */
+export function externalNode(e: End, evidence: Evidence, stack: string): ExternalNode {
+  const key = e.key ?? (e.import ? `aws:cloudformation:export:${e.import}` : `external:${e.id}:${stack}`);
+  const resource: NodeResource = e.resource
+    ?? (e.import ? { provider: 'aws', type: 'Fn::ImportValue', physical_name: e.import }
+      : { provider: 'aws', type: (e.key && awsTypeForKey(e.key)) ?? 'unknown', physical_name: e.name });
+  return { id: e.id, type: e.type, name: e.name, key, resource, evidence: [evidence] };
+}
 
 export function evidenceAt(repo: Repo, path: string, text: string[], line: number, source: Evidence['source'], scrub: (s: string) => string = scrubText): Evidence {
   const quote = scrub((text[line - 1] ?? '').trim()).slice(0, 160);
