@@ -1,0 +1,916 @@
+{
+  "schema": "flowgraph/v1",
+  "meta": {
+    "title": "Shop data flow",
+    "description": "A fictional shop: orders come in through the checkout API, are routed by a table stream and paid from a queue; a rule on the checkout bus starts fulfilment, which reserves stock, prints labels and notifies customers.",
+    "source": "CloudFormation and SAM templates and handler code at the pinned commits",
+    "part": true,
+    "extraction": {
+      "targets": [
+        {
+          "repo": "shop-checkout",
+          "ref": "main",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0"
+        }
+      ],
+      "tools": {
+        "flowgraph": "1.0.0"
+      },
+      "coverage": {
+        "resources_seen": 13,
+        "resources_mapped": 13,
+        "gaps": 0
+      },
+      "gaps": []
+    },
+    "assumptions": []
+  },
+  "icons": "aws",
+  "types": {
+    "lambda": {
+      "label": "Lambda",
+      "icon": "lambda",
+      "color": "t-lambda",
+      "role": "compute"
+    },
+    "step_function": {
+      "label": "Step Function",
+      "icon": "sfn",
+      "color": "t-sf",
+      "role": "compute"
+    },
+    "sqs_queue": {
+      "label": "SQS queue",
+      "icon": "sqs",
+      "color": "t-sqs",
+      "role": "queue"
+    },
+    "dlq": {
+      "label": "DLQ",
+      "icon": "sqs",
+      "color": "t-dlq",
+      "role": "dead_letter",
+      "attach": "owner",
+      "cross_group": "link"
+    },
+    "dynamodb_table": {
+      "label": "DynamoDB table",
+      "short": "Table",
+      "icon": "ddb",
+      "color": "t-ddb",
+      "role": "store",
+      "copy": "per_use"
+    },
+    "s3_bucket": {
+      "label": "S3 bucket",
+      "short": "Bucket",
+      "icon": "s3",
+      "color": "t-s3",
+      "role": "store",
+      "copy": "per_use"
+    },
+    "eventbridge_bus": {
+      "label": "EventBridge bus",
+      "icon": "eb",
+      "color": "t-bus",
+      "role": "bus"
+    },
+    "api": {
+      "label": "API",
+      "icon": "apigw",
+      "color": "t-api",
+      "role": "compute"
+    },
+    "sns_topic": {
+      "label": "SNS topic",
+      "icon": "sns",
+      "color": "t-sns",
+      "role": "bus"
+    },
+    "external": {
+      "label": "External",
+      "icon": "ext",
+      "color": "t-ext",
+      "role": "external"
+    }
+  },
+  "kinds": {
+    "api_request": {
+      "label": "API request",
+      "color": "k6",
+      "triggers": true,
+      "description": "An API route that invokes its integration."
+    },
+    "invocation_or_api_call": {
+      "label": "Invoke / API call",
+      "color": "k6",
+      "description": "A direct invoke, an on-success destination, a task call, or an event source without its own kind."
+    },
+    "s3_event": {
+      "label": "S3 event",
+      "color": "k1",
+      "triggers": true,
+      "description": "An S3 notification on a bucket."
+    },
+    "sqs_message": {
+      "label": "SQS message",
+      "color": "k2",
+      "triggers": true,
+      "description": "A message sent to or consumed from a queue."
+    },
+    "sns_message": {
+      "label": "SNS message",
+      "color": "k2",
+      "triggers": true,
+      "description": "A message published to or delivered from a topic."
+    },
+    "eventbridge_event": {
+      "label": "EventBridge event",
+      "color": "k3",
+      "triggers": true,
+      "description": "PutEvents, or a rule on a bus that targets a resource."
+    },
+    "schedule": {
+      "label": "Schedule",
+      "color": "k3",
+      "line": "dashed",
+      "triggers": true,
+      "description": "A scheduled rule or EventBridge Scheduler schedule."
+    },
+    "dynamodb_stream": {
+      "label": "DynamoDB stream",
+      "color": "k4",
+      "triggers": true,
+      "description": "An event source mapping on a table stream."
+    },
+    "kinesis_stream": {
+      "label": "Kinesis stream",
+      "color": "k4",
+      "triggers": true,
+      "description": "An event source mapping on a Kinesis stream."
+    },
+    "failure_to_dlq": {
+      "label": "Failure → DLQ",
+      "color": "k5",
+      "line": "dashed",
+      "failure": true,
+      "cross_group": "link",
+      "description": "Failed invocations or deliveries go to a dead-letter queue or an on-failure destination."
+    },
+    "data_read_write": {
+      "label": "Data read / write",
+      "color": "k7",
+      "line": "dotted",
+      "description": "A read or write that does not trigger anything by itself."
+    }
+  },
+  "groups": [
+    {
+      "id": "main",
+      "title": "Main journey: checkout API to shipping notification",
+      "short": "main journey",
+      "arrange": "stack"
+    },
+    {
+      "id": "side",
+      "title": "Other entry points",
+      "short": "other entry points",
+      "arrange": "row"
+    },
+    {
+      "id": "err",
+      "title": "Errors & alerts",
+      "short": "errors",
+      "arrange": "row"
+    }
+  ],
+  "group_rules": [
+    {
+      "when": {
+        "area": "errors"
+      },
+      "group": "err"
+    },
+    {
+      "group": "main"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "orders_table",
+      "type": "dynamodb_table",
+      "name": "shop-<env>-orders",
+      "key": "aws:dynamodb:table:shop-<env>-orders",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::DynamoDB::Table",
+        "stack": "shop-checkout",
+        "logical_id": "OrdersTable",
+        "physical_name": "shop-<env>-orders"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 23,
+          "source": "template",
+          "quote": "OrdersTable:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "place_order_function",
+      "type": "lambda",
+      "name": "shop-<env>-place-order",
+      "key": "aws:lambda:function:shop-<env>-place-order",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Serverless::Function",
+        "stack": "shop-checkout",
+        "logical_id": "PlaceOrderFunction",
+        "physical_name": "shop-<env>-place-order"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 35,
+          "source": "template",
+          "quote": "PlaceOrderFunction:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "place_order_dlq",
+      "type": "dlq",
+      "name": "shop-<env>-dlq-place-order",
+      "key": "aws:sqs:queue:shop-<env>-dlq-place-order",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::SQS::Queue",
+        "stack": "shop-checkout",
+        "logical_id": "PlaceOrderDLQ",
+        "physical_name": "shop-<env>-dlq-place-order"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 61,
+          "source": "template",
+          "quote": "PlaceOrderDLQ:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "order_router_function",
+      "type": "lambda",
+      "name": "shop-<env>-order-router",
+      "key": "aws:lambda:function:shop-<env>-order-router",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Serverless::Function",
+        "stack": "shop-checkout",
+        "logical_id": "OrderRouterFunction",
+        "physical_name": "shop-<env>-order-router"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 66,
+          "source": "template",
+          "quote": "OrderRouterFunction:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "order_router_dlq",
+      "type": "dlq",
+      "name": "shop-<env>-dlq-order-router",
+      "key": "aws:sqs:queue:shop-<env>-dlq-order-router",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::SQS::Queue",
+        "stack": "shop-checkout",
+        "logical_id": "OrderRouterDLQ",
+        "physical_name": "shop-<env>-dlq-order-router"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 92,
+          "source": "template",
+          "quote": "OrderRouterDLQ:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "payment_queue",
+      "type": "sqs_queue",
+      "name": "shop-<env>-payment",
+      "key": "aws:sqs:queue:shop-<env>-payment",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::SQS::Queue",
+        "stack": "shop-checkout",
+        "logical_id": "PaymentQueue",
+        "physical_name": "shop-<env>-payment"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 97,
+          "source": "template",
+          "quote": "PaymentQueue:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "payment"
+      }
+    },
+    {
+      "id": "payment_dlq",
+      "type": "dlq",
+      "name": "shop-<env>-payment-dlq",
+      "key": "aws:sqs:queue:shop-<env>-payment-dlq",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::SQS::Queue",
+        "stack": "shop-checkout",
+        "logical_id": "PaymentDLQ",
+        "physical_name": "shop-<env>-payment-dlq"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 106,
+          "source": "template",
+          "quote": "PaymentDLQ:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "payment"
+      }
+    },
+    {
+      "id": "take_payment_function",
+      "type": "lambda",
+      "name": "shop-<env>-take-payment",
+      "key": "aws:lambda:function:shop-<env>-take-payment",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Serverless::Function",
+        "stack": "shop-checkout",
+        "logical_id": "TakePaymentFunction",
+        "physical_name": "shop-<env>-take-payment"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 111,
+          "source": "template",
+          "quote": "TakePaymentFunction:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "payment"
+      }
+    },
+    {
+      "id": "shop_bus",
+      "type": "eventbridge_bus",
+      "name": "shop-<env>-bus",
+      "key": "aws:events:event-bus:shop-<env>-bus",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Events::EventBus",
+        "stack": "shop-checkout",
+        "logical_id": "ShopBus",
+        "physical_name": "shop-<env>-bus"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 136,
+          "source": "template",
+          "quote": "ShopBus:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "payment"
+      }
+    },
+    {
+      "id": "send_receipt_function",
+      "type": "lambda",
+      "name": "shop-<env>-send-receipt",
+      "key": "aws:lambda:function:shop-<env>-send-receipt",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Serverless::Function",
+        "stack": "shop-checkout",
+        "logical_id": "SendReceiptFunction",
+        "physical_name": "shop-<env>-send-receipt"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 141,
+          "source": "template",
+          "quote": "SendReceiptFunction:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "receipt"
+      }
+    },
+    {
+      "id": "receipt_rule_dlq",
+      "type": "dlq",
+      "name": "shop-<env>-dlq-receipt-rule",
+      "key": "aws:sqs:queue:shop-<env>-dlq-receipt-rule",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::SQS::Queue",
+        "stack": "shop-checkout",
+        "logical_id": "ReceiptRuleDLQ",
+        "physical_name": "shop-<env>-dlq-receipt-rule"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 162,
+          "source": "template",
+          "quote": "ReceiptRuleDLQ:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "payment"
+      }
+    },
+    {
+      "id": "receipts_bucket",
+      "type": "s3_bucket",
+      "name": "shop-<env>-receipts-<acct>",
+      "key": "aws:s3:bucket:shop-<env>-receipts-<acct>",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::S3::Bucket",
+        "stack": "shop-checkout",
+        "logical_id": "ReceiptsBucket",
+        "physical_name": "shop-<env>-receipts-<acct>"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 181,
+          "source": "template",
+          "quote": "ReceiptsBucket:"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "receipt"
+      }
+    },
+    {
+      "id": "serverless_rest_api",
+      "type": "api",
+      "name": "ServerlessRestApi",
+      "key": "aws:apigateway:rest-api:shop-checkout/ServerlessRestApi",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Serverless::Api",
+        "stack": "shop-checkout",
+        "logical_id": "ServerlessRestApi"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 56,
+          "source": "template",
+          "quote": "Type: Api"
+        }
+      ],
+      "tags": {
+        "repo": "shop-checkout",
+        "area": "checkout"
+      }
+    },
+    {
+      "id": "shop_env_customers",
+      "type": "dynamodb_table",
+      "name": "shop-<env>-customers",
+      "key": "aws:dynamodb:table:shop-<env>-customers",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::DynamoDB::Table",
+        "physical_name": "shop-<env>-customers"
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 44,
+          "source": "template",
+          "quote": "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "serverless_rest_api",
+      "to": "place_order_function",
+      "kind": "api_request",
+      "label": "POST /orders",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 55,
+          "source": "template",
+          "quote": "PostOrder:"
+        }
+      ]
+    },
+    {
+      "from": "place_order_function",
+      "to": "place_order_dlq",
+      "kind": "failure_to_dlq",
+      "label": "on failure",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 51,
+          "source": "template",
+          "quote": "DeadLetterQueue:"
+        }
+      ]
+    },
+    {
+      "from": "order_router_function",
+      "to": "order_router_dlq",
+      "kind": "failure_to_dlq",
+      "label": "on failure (stream batch)",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 88,
+          "source": "template",
+          "quote": "OnFailure:"
+        }
+      ]
+    },
+    {
+      "from": "orders_table",
+      "to": "order_router_function",
+      "kind": "dynamodb_stream",
+      "label": "stream LATEST · {\"eventName\": [\"INSERT\"]}",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 79,
+          "source": "template",
+          "quote": "NewOrders:"
+        }
+      ]
+    },
+    {
+      "from": "payment_queue",
+      "to": "payment_dlq",
+      "kind": "failure_to_dlq",
+      "label": "after 3 receives",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 102,
+          "source": "template",
+          "quote": "RedrivePolicy:"
+        }
+      ]
+    },
+    {
+      "from": "payment_queue",
+      "to": "take_payment_function",
+      "kind": "sqs_message",
+      "label": "batch 10",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 130,
+          "source": "template",
+          "quote": "Payments:"
+        }
+      ]
+    },
+    {
+      "from": "shop_bus",
+      "to": "send_receipt_function",
+      "kind": "eventbridge_event",
+      "label": "shop.payment PaymentTaken",
+      "confidence": "declared",
+      "attrs": {
+        "source": [
+          "shop.payment"
+        ],
+        "detail_type": [
+          "PaymentTaken"
+        ]
+      },
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 152,
+          "source": "template",
+          "quote": "Paid:"
+        }
+      ]
+    },
+    {
+      "from": "shop_bus",
+      "to": "receipt_rule_dlq",
+      "kind": "failure_to_dlq",
+      "label": "undeliverable events",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 159,
+          "source": "template",
+          "quote": "DeadLetterConfig:"
+        }
+      ]
+    },
+    {
+      "from": "place_order_function",
+      "to": "shop_env_customers",
+      "kind": "data_read_write",
+      "label": "GetItem",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 49,
+          "source": "template",
+          "quote": "- DynamoDBReadPolicy:"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 44,
+          "source": "template",
+          "quote": "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/place_order/app.py",
+          "line": 16,
+          "source": "code",
+          "quote": "customer = client.get_item("
+        }
+      ]
+    },
+    {
+      "from": "place_order_function",
+      "to": "orders_table",
+      "kind": "data_read_write",
+      "label": "PutItem",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 47,
+          "source": "template",
+          "quote": "- DynamoDBCrudPolicy:"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 43,
+          "source": "template",
+          "quote": "ORDERS_TABLE: !Ref OrdersTable"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/place_order/app.py",
+          "line": 23,
+          "source": "code",
+          "quote": "orders.put_item(Item={\"OrderId\": order_id, \"Status\": \"new\", **body})  # INSERT starts the router"
+        }
+      ],
+      "spine": true
+    },
+    {
+      "from": "order_router_function",
+      "to": "payment_queue",
+      "kind": "sqs_message",
+      "label": "SendMessage",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 76,
+          "source": "template",
+          "quote": "- SQSSendMessagePolicy:"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 74,
+          "source": "template",
+          "quote": "PAYMENT_QUEUE_URL: !Ref PaymentQueue"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/order_router/app.py",
+          "line": 13,
+          "source": "code",
+          "quote": "sqs.send_message("
+        }
+      ]
+    },
+    {
+      "from": "take_payment_function",
+      "to": "orders_table",
+      "kind": "data_read_write",
+      "label": "UpdateItem",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 123,
+          "source": "template",
+          "quote": "- DynamoDBWritePolicy:"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 121,
+          "source": "template",
+          "quote": "ORDERS_TABLE: !Ref OrdersTable"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/take_payment/index.ts",
+          "line": 15,
+          "source": "code",
+          "quote": "await doc.send(new UpdateCommand({ TableName: TABLE, Key: { OrderId: order_id }, UpdateExpression: 'SET #s = :paid', ExpressionAttributeNames: { '#s': 'Status' "
+        }
+      ]
+    },
+    {
+      "from": "take_payment_function",
+      "to": "shop_bus",
+      "kind": "eventbridge_event",
+      "label": "PutEvents",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 126,
+          "source": "template",
+          "quote": "- Effect: Allow"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 120,
+          "source": "template",
+          "quote": "BUS_NAME: !Ref ShopBus"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/take_payment/index.ts",
+          "line": 16,
+          "source": "code",
+          "quote": "await events.send(new PutEventsCommand({"
+        }
+      ]
+    },
+    {
+      "from": "send_receipt_function",
+      "to": "receipts_bucket",
+      "kind": "data_read_write",
+      "label": "PutObject",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 177,
+          "source": "template",
+          "quote": "- Effect: Allow"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "template.yaml",
+          "line": 150,
+          "source": "template",
+          "quote": "RECEIPTS_BUCKET: !Ref ReceiptsBucket"
+        },
+        {
+          "repo": "shop-checkout",
+          "commit": "56d678aa6324db506cd38c1f5baee26d9f666bc0",
+          "path": "src/send_receipt/app.py",
+          "line": 11,
+          "source": "code",
+          "quote": "s3.put_object(Bucket=os.environ[\"RECEIPTS_BUCKET\"], Key=f\"receipts/{order_id}.json\", Body=json.dumps(event[\"detail\"]))"
+        }
+      ]
+    }
+  ]
+}

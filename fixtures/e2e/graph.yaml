@@ -1,0 +1,1447 @@
+schema: flowgraph/v1
+meta:
+  title: Shop data flow
+  description: "A fictional shop: orders come in through the checkout API, are routed by a table stream and paid from a queue; a rule on the checkout bus starts fulfilment, which reserves stock, prints labels and notifies customers."
+  source: CloudFormation and SAM templates and handler code at the pinned commits
+  extraction:
+    targets:
+      - repo: shop-checkout
+        ref: main
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+      - repo: shop-fulfilment
+        ref: main
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+      - repo: shop-ops
+        ref: main
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+    tools:
+      flowgraph: 1.0.0
+    coverage:
+      resources_seen: 30
+      resources_mapped: 30
+      gaps: 2
+    gaps:
+      - repo: shop-ops
+        path: infra/alerts.tf
+        text: Terraform is not read by the extractor (declares aws_sns_topic "alerts", shop-alerts); not drawn.
+      - repo: shop-ops
+        path: reports/cdk.json
+        text: CDK app (ShopReportsStack, reports/app.py) with no synthesized cdk.out committed; CDK apps are never run, so its resources are unknown. Question for a person in the report.
+icons: aws
+types:
+  lambda:
+    label: Lambda
+    icon: lambda
+    color: t-lambda
+    role: compute
+  step_function:
+    label: Step Function
+    icon: sfn
+    color: t-sf
+    role: compute
+  sqs_queue:
+    label: SQS queue
+    icon: sqs
+    color: t-sqs
+    role: queue
+  dlq:
+    label: DLQ
+    icon: sqs
+    color: t-dlq
+    role: dead_letter
+    attach: owner
+    cross_group: link
+  dynamodb_table:
+    label: DynamoDB table
+    short: Table
+    icon: ddb
+    color: t-ddb
+    role: store
+    copy: per_use
+  s3_bucket:
+    label: S3 bucket
+    short: Bucket
+    icon: s3
+    color: t-s3
+    role: store
+    copy: per_use
+  eventbridge_bus:
+    label: EventBridge bus
+    icon: eb
+    color: t-bus
+    role: bus
+  api:
+    label: API
+    icon: apigw
+    color: t-api
+    role: compute
+  sns_topic:
+    label: SNS topic
+    icon: sns
+    color: t-sns
+    role: bus
+  external:
+    label: External
+    icon: ext
+    color: t-ext
+    role: external
+  kinesis_stream:
+    label: Kinesis stream
+    icon: kinesis
+    color: t-kinesis
+    role: queue
+kinds:
+  api_request:
+    label: API request
+    color: k6
+    triggers: true
+    description: An API route that invokes its integration.
+  invocation_or_api_call:
+    label: Invoke / API call
+    color: k6
+    description: A direct invoke, an on-success destination, a task call, or an event source without its own kind.
+  s3_event:
+    label: S3 event
+    color: k1
+    triggers: true
+    description: An S3 notification on a bucket.
+  sqs_message:
+    label: SQS message
+    color: k2
+    triggers: true
+    description: A message sent to or consumed from a queue.
+  sns_message:
+    label: SNS message
+    color: k2
+    triggers: true
+    description: A message published to or delivered from a topic.
+  eventbridge_event:
+    label: EventBridge event
+    color: k3
+    triggers: true
+    description: PutEvents, or a rule on a bus that targets a resource.
+  schedule:
+    label: Schedule
+    color: k3
+    line: dashed
+    triggers: true
+    description: A scheduled rule or EventBridge Scheduler schedule.
+  dynamodb_stream:
+    label: DynamoDB stream
+    color: k4
+    triggers: true
+    description: An event source mapping on a table stream.
+  kinesis_stream:
+    label: Kinesis stream
+    color: k4
+    triggers: true
+    description: An event source mapping on a Kinesis stream.
+  failure_to_dlq:
+    label: Failure → DLQ
+    color: k5
+    line: dashed
+    failure: true
+    cross_group: link
+    description: Failed invocations or deliveries go to a dead-letter queue or an on-failure destination.
+  data_read_write:
+    label: Data read / write
+    color: k7
+    line: dotted
+    description: A read or write that does not trigger anything by itself.
+groups:
+  - id: main
+    title: "Main journey: checkout API to shipping notification"
+    short: main journey
+    arrange: stack
+  - id: side
+    title: Other entry points
+    short: other entry points
+    arrange: row
+  - id: err
+    title: Errors & alerts
+    short: errors
+    arrange: row
+group_rules:
+  - when:
+      area: errors
+    group: err
+  - group: main
+nodes:
+  - id: orders_table
+    type: dynamodb_table
+    name: shop-<env>-orders
+    key: aws:dynamodb:table:shop-<env>-orders
+    resource:
+      provider: aws
+      type: AWS::DynamoDB::Table
+      stack: shop-checkout
+      logical_id: OrdersTable
+      physical_name: shop-<env>-orders
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 23
+        source: template
+        quote: "OrdersTable:"
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 46
+        source: template
+        quote: '"DefinitionString": {'
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 36
+        source: template
+        quote: '"Environment": { "Variables": { "ORDERS_TABLE": "shop-<env>-orders" } }'
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: place_order_function
+    type: lambda
+    name: shop-<env>-place-order
+    key: aws:lambda:function:shop-<env>-place-order
+    resource:
+      provider: aws
+      type: AWS::Serverless::Function
+      stack: shop-checkout
+      logical_id: PlaceOrderFunction
+      physical_name: shop-<env>-place-order
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 35
+        source: template
+        quote: "PlaceOrderFunction:"
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: place_order_dlq
+    type: dlq
+    name: shop-<env>-dlq-place-order
+    key: aws:sqs:queue:shop-<env>-dlq-place-order
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-checkout
+      logical_id: PlaceOrderDLQ
+      physical_name: shop-<env>-dlq-place-order
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 61
+        source: template
+        quote: "PlaceOrderDLQ:"
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: order_router_function
+    type: lambda
+    name: shop-<env>-order-router
+    key: aws:lambda:function:shop-<env>-order-router
+    resource:
+      provider: aws
+      type: AWS::Serverless::Function
+      stack: shop-checkout
+      logical_id: OrderRouterFunction
+      physical_name: shop-<env>-order-router
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 66
+        source: template
+        quote: "OrderRouterFunction:"
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: order_router_dlq
+    type: dlq
+    name: shop-<env>-dlq-order-router
+    key: aws:sqs:queue:shop-<env>-dlq-order-router
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-checkout
+      logical_id: OrderRouterDLQ
+      physical_name: shop-<env>-dlq-order-router
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 92
+        source: template
+        quote: "OrderRouterDLQ:"
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: payment_queue
+    type: sqs_queue
+    name: shop-<env>-payment
+    key: aws:sqs:queue:shop-<env>-payment
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-checkout
+      logical_id: PaymentQueue
+      physical_name: shop-<env>-payment
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 97
+        source: template
+        quote: "PaymentQueue:"
+    tags:
+      repo: shop-checkout
+      area: payment
+  - id: payment_dlq
+    type: dlq
+    name: shop-<env>-payment-dlq
+    key: aws:sqs:queue:shop-<env>-payment-dlq
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-checkout
+      logical_id: PaymentDLQ
+      physical_name: shop-<env>-payment-dlq
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 106
+        source: template
+        quote: "PaymentDLQ:"
+    tags:
+      repo: shop-checkout
+      area: payment
+  - id: take_payment_function
+    type: lambda
+    name: shop-<env>-take-payment
+    key: aws:lambda:function:shop-<env>-take-payment
+    resource:
+      provider: aws
+      type: AWS::Serverless::Function
+      stack: shop-checkout
+      logical_id: TakePaymentFunction
+      physical_name: shop-<env>-take-payment
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 111
+        source: template
+        quote: "TakePaymentFunction:"
+    tags:
+      repo: shop-checkout
+      area: payment
+  - id: shop_bus
+    type: eventbridge_bus
+    name: shop-<env>-bus
+    key: aws:events:event-bus:shop-<env>-bus
+    resource:
+      provider: aws
+      type: AWS::Events::EventBus
+      stack: shop-checkout
+      logical_id: ShopBus
+      physical_name: shop-<env>-bus
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 136
+        source: template
+        quote: "ShopBus:"
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 21
+        source: template
+        quote: '"EventBusName": { "Fn::Sub": "shop-${Environment}-bus" },'
+    tags:
+      repo: shop-checkout
+      area: payment
+  - id: send_receipt_function
+    type: lambda
+    name: shop-<env>-send-receipt
+    key: aws:lambda:function:shop-<env>-send-receipt
+    resource:
+      provider: aws
+      type: AWS::Serverless::Function
+      stack: shop-checkout
+      logical_id: SendReceiptFunction
+      physical_name: shop-<env>-send-receipt
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 141
+        source: template
+        quote: "SendReceiptFunction:"
+    tags:
+      repo: shop-checkout
+      area: receipt
+  - id: receipt_rule_dlq
+    type: dlq
+    name: shop-<env>-dlq-receipt-rule
+    key: aws:sqs:queue:shop-<env>-dlq-receipt-rule
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-checkout
+      logical_id: ReceiptRuleDLQ
+      physical_name: shop-<env>-dlq-receipt-rule
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 162
+        source: template
+        quote: "ReceiptRuleDLQ:"
+    tags:
+      repo: shop-checkout
+      area: payment
+  - id: receipts_bucket
+    type: s3_bucket
+    name: shop-<env>-receipts-<acct>
+    key: aws:s3:bucket:shop-<env>-receipts-<acct>
+    resource:
+      provider: aws
+      type: AWS::S3::Bucket
+      stack: shop-checkout
+      logical_id: ReceiptsBucket
+      physical_name: shop-<env>-receipts-<acct>
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 181
+        source: template
+        quote: "ReceiptsBucket:"
+    tags:
+      repo: shop-checkout
+      area: receipt
+  - id: serverless_rest_api
+    type: api
+    name: ServerlessRestApi
+    key: aws:apigateway:rest-api:shop-checkout/ServerlessRestApi
+    resource:
+      provider: aws
+      type: AWS::Serverless::Api
+      stack: shop-checkout
+      logical_id: ServerlessRestApi
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 56
+        source: template
+        quote: "Type: Api"
+    tags:
+      repo: shop-checkout
+      area: checkout
+  - id: customers_table
+    type: dynamodb_table
+    name: shop-<env>-customers
+    key: aws:dynamodb:table:shop-<env>-customers
+    resource:
+      provider: aws
+      type: AWS::DynamoDB::Table
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: CustomersTable
+      physical_name: shop-<env>-customers
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 9
+        source: template
+        quote: '"CustomersTable": {'
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 44
+        source: template
+        quote: "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: fulfilment_rule_dlq
+    type: dlq
+    name: shop-<env>-dlq-fulfilment-rule
+    key: aws:sqs:queue:shop-<env>-dlq-fulfilment-rule
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: FulfilmentRuleDLQ
+      physical_name: shop-<env>-dlq-fulfilment-rule
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 31
+        source: template
+        quote: '"FulfilmentRuleDLQ": {'
+    tags:
+      repo: shop-fulfilment
+      area: payment
+  - id: fulfilment_state_machine
+    type: step_function
+    name: shop-<env>-fulfilment
+    key: aws:states:state-machine:shop-<env>-fulfilment
+    resource:
+      provider: aws
+      type: AWS::StepFunctions::StateMachine
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: FulfilmentStateMachine
+      physical_name: shop-<env>-fulfilment
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 41
+        source: template
+        quote: '"FulfilmentStateMachine": {'
+    tags:
+      repo: shop-fulfilment
+      area: fulfilment
+  - id: reserve_stock_function
+    type: lambda
+    name: shop-<env>-reserve-stock
+    key: aws:lambda:function:shop-<env>-reserve-stock
+    resource:
+      provider: aws
+      type: AWS::Lambda::Function
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: ReserveStockFunction
+      physical_name: shop-<env>-reserve-stock
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 54
+        source: template
+        quote: '"ReserveStockFunction": {'
+    tags:
+      repo: shop-fulfilment
+      area: fulfilment
+  - id: reserve_stock_dlq
+    type: dlq
+    name: shop-<env>-dlq-reserve-stock
+    key: aws:sqs:queue:shop-<env>-dlq-reserve-stock
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: ReserveStockDLQ
+      physical_name: shop-<env>-dlq-reserve-stock
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 66
+        source: template
+        quote: '"ReserveStockDLQ": {'
+    tags:
+      repo: shop-fulfilment
+      area: fulfilment
+  - id: stock_stream
+    type: kinesis_stream
+    name: shop-<env>-stock
+    key: aws:kinesis:stream:shop-<env>-stock
+    resource:
+      provider: aws
+      type: AWS::Kinesis::Stream
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: StockStream
+      physical_name: shop-<env>-stock
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 70
+        source: template
+        quote: '"StockStream": {'
+    tags:
+      repo: shop-fulfilment
+      area: stock
+  - id: stock_report_function
+    type: lambda
+    name: shop-<env>-stock-report
+    key: aws:lambda:function:shop-<env>-stock-report
+    resource:
+      provider: aws
+      type: AWS::Lambda::Function
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: StockReportFunction
+      physical_name: shop-<env>-stock-report
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 83
+        source: template
+        quote: '"StockReportFunction": {'
+    tags:
+      repo: shop-fulfilment
+      area: stock
+  - id: stock_report_dlq
+    type: dlq
+    name: shop-<env>-dlq-stock-report
+    key: aws:sqs:queue:shop-<env>-dlq-stock-report
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: StockReportDLQ
+      physical_name: shop-<env>-dlq-stock-report
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 93
+        source: template
+        quote: '"StockReportDLQ": {'
+    tags:
+      repo: shop-fulfilment
+      area: stock
+  - id: label_queue
+    type: sqs_queue
+    name: shop-<env>-labels
+    key: aws:sqs:queue:shop-<env>-labels
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: LabelQueue
+      physical_name: shop-<env>-labels
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 97
+        source: template
+        quote: '"LabelQueue": {'
+    tags:
+      repo: shop-fulfilment
+      area: shipping
+  - id: print_label_function
+    type: lambda
+    name: shop-<env>-print-label
+    key: aws:lambda:function:shop-<env>-print-label
+    resource:
+      provider: aws
+      type: AWS::Lambda::Function
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: PrintLabelFunction
+      physical_name: shop-<env>-print-label
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 109
+        source: template
+        quote: '"PrintLabelFunction": {'
+    tags:
+      repo: shop-fulfilment
+      area: shipping
+  - id: labels_bucket
+    type: s3_bucket
+    name: shop-<env>-labels-<acct>
+    key: aws:s3:bucket:shop-<env>-labels-<acct>
+    resource:
+      provider: aws
+      type: AWS::S3::Bucket
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: LabelsBucket
+      physical_name: shop-<env>-labels-<acct>
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 120
+        source: template
+        quote: '"LabelsBucket": {'
+    tags:
+      repo: shop-fulfilment
+      area: shipping
+  - id: shipped_topic
+    type: sns_topic
+    name: shop-<env>-shipped
+    key: aws:sns:topic:shop-<env>-shipped
+    resource:
+      provider: aws
+      type: AWS::SNS::Topic
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: ShippedTopic
+      physical_name: shop-<env>-shipped
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 136
+        source: template
+        quote: '"ShippedTopic": {'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: notify_dlq
+    type: dlq
+    name: shop-<env>-dlq-notify
+    key: aws:sqs:queue:shop-<env>-dlq-notify
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: NotifyDLQ
+      physical_name: shop-<env>-dlq-notify
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 156
+        source: template
+        quote: '"NotifyDLQ": {'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: archive_queue
+    type: sqs_queue
+    name: shop-<env>-archive
+    key: aws:sqs:queue:shop-<env>-archive
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: ArchiveQueue
+      physical_name: shop-<env>-archive
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 160
+        source: template
+        quote: '"ArchiveQueue": {'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: notify_function
+    type: lambda
+    name: shop-<env>-notify
+    key: aws:lambda:function:shop-<env>-notify
+    resource:
+      provider: aws
+      type: AWS::Lambda::Function
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: NotifyFunction
+      physical_name: shop-<env>-notify
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 164
+        source: template
+        quote: '"NotifyFunction": {'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: notify_failed_dlq
+    type: dlq
+    name: shop-<env>-dlq-notify-failed
+    key: aws:sqs:queue:shop-<env>-dlq-notify-failed
+    resource:
+      provider: aws
+      type: AWS::SQS::Queue
+      stack: shop-fulfilment-infra-fulfilment
+      logical_id: NotifyFailedDLQ
+      physical_name: shop-<env>-dlq-notify-failed
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 186
+        source: template
+        quote: '"NotifyFailedDLQ": {'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: default_event_bus
+    type: eventbridge_bus
+    name: default event bus
+    key: aws:events:event-bus:default
+    resource:
+      provider: aws
+      type: AWS::Events::EventBus
+      physical_name: default
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 132
+        source: template
+        quote: '"EventBridgeConfiguration": { "EventBridgeEnabled": true }'
+    tags:
+      repo: shop-fulfilment
+      area: shipping
+  - id: email_subscriber
+    type: external
+    name: email subscriber
+    key: external:email-subscriber:shop-fulfilment-infra-fulfilment
+    resource:
+      provider: external
+      type: email subscriber
+      stack: shop-fulfilment-infra-fulfilment
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 142
+        source: template
+        quote: '{ "Protocol": "email", "Endpoint": "<email>" }'
+    tags:
+      repo: shop-fulfilment
+      area: notify
+  - id: replay_stuck_orders
+    type: lambda
+    name: ReplayStuckOrders9A1E7F2C
+    key: aws:lambda:function:ShopOpsStack/ReplayStuckOrders9A1E7F2C
+    resource:
+      provider: aws
+      type: AWS::Lambda::Function
+      stack: ShopOpsStack
+      logical_id: ReplayStuckOrders9A1E7F2C
+    evidence:
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 29
+        source: template
+        quote: '"ReplayStuckOrders9A1E7F2C": {'
+    tags:
+      repo: shop-ops
+      area: ops
+    group: side
+  - id: hourly
+    type: external
+    name: Schedule rate(1 hour)
+    key: external:schedule:ShopOpsStack/HourlyE5F7A3B1
+    resource:
+      provider: aws
+      type: AWS::Events::Rule
+      stack: ShopOpsStack
+      logical_id: HourlyE5F7A3B1
+    evidence:
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 44
+        source: template
+        quote: '"ScheduleExpression": "rate(1 hour)",'
+    tags:
+      repo: shop-ops
+      area: ops
+    group: side
+edges:
+  - from: serverless_rest_api
+    to: place_order_function
+    kind: api_request
+    label: POST /orders
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 55
+        source: template
+        quote: "PostOrder:"
+  - from: place_order_function
+    to: place_order_dlq
+    kind: failure_to_dlq
+    label: on failure
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 51
+        source: template
+        quote: "DeadLetterQueue:"
+  - from: order_router_function
+    to: order_router_dlq
+    kind: failure_to_dlq
+    label: on failure (stream batch)
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 88
+        source: template
+        quote: "OnFailure:"
+  - from: orders_table
+    to: order_router_function
+    kind: dynamodb_stream
+    label: 'stream LATEST · {"eventName": ["INSERT"]}'
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 79
+        source: template
+        quote: "NewOrders:"
+  - from: payment_queue
+    to: payment_dlq
+    kind: failure_to_dlq
+    label: after 3 receives
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 102
+        source: template
+        quote: "RedrivePolicy:"
+  - from: payment_queue
+    to: take_payment_function
+    kind: sqs_message
+    label: batch 10
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 130
+        source: template
+        quote: "Payments:"
+  - from: shop_bus
+    to: send_receipt_function
+    kind: eventbridge_event
+    label: shop.payment PaymentTaken
+    confidence: declared
+    attrs:
+      source:
+        - shop.payment
+      detail_type:
+        - PaymentTaken
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 152
+        source: template
+        quote: "Paid:"
+  - from: shop_bus
+    to: receipt_rule_dlq
+    kind: failure_to_dlq
+    label: undeliverable events
+    confidence: declared
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 159
+        source: template
+        quote: "DeadLetterConfig:"
+  - from: place_order_function
+    to: customers_table
+    kind: data_read_write
+    label: GetItem
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 49
+        source: template
+        quote: "- DynamoDBReadPolicy:"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 44
+        source: template
+        quote: "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/place_order/app.py
+        line: 16
+        source: code
+        quote: customer = client.get_item(
+  - from: place_order_function
+    to: orders_table
+    kind: data_read_write
+    label: PutItem
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 47
+        source: template
+        quote: "- DynamoDBCrudPolicy:"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 43
+        source: template
+        quote: "ORDERS_TABLE: !Ref OrdersTable"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/place_order/app.py
+        line: 23
+        source: code
+        quote: 'orders.put_item(Item={"OrderId": order_id, "Status": "new", **body})  # INSERT starts the router'
+    spine: true
+  - from: order_router_function
+    to: payment_queue
+    kind: sqs_message
+    label: SendMessage
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 76
+        source: template
+        quote: "- SQSSendMessagePolicy:"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 74
+        source: template
+        quote: "PAYMENT_QUEUE_URL: !Ref PaymentQueue"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/order_router/app.py
+        line: 13
+        source: code
+        quote: sqs.send_message(
+  - from: take_payment_function
+    to: orders_table
+    kind: data_read_write
+    label: UpdateItem
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 123
+        source: template
+        quote: "- DynamoDBWritePolicy:"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 121
+        source: template
+        quote: "ORDERS_TABLE: !Ref OrdersTable"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/take_payment/index.ts
+        line: 15
+        source: code
+        quote: "await doc.send(new UpdateCommand({ TableName: TABLE, Key: { OrderId: order_id }, UpdateExpression: 'SET #s = :paid', ExpressionAttributeNames: { '#s': 'Status' "
+  - from: take_payment_function
+    to: shop_bus
+    kind: eventbridge_event
+    label: PutEvents
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 126
+        source: template
+        quote: "- Effect: Allow"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 120
+        source: template
+        quote: "BUS_NAME: !Ref ShopBus"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/take_payment/index.ts
+        line: 16
+        source: code
+        quote: await events.send(new PutEventsCommand({
+  - from: send_receipt_function
+    to: receipts_bucket
+    kind: data_read_write
+    label: PutObject
+    confidence: inferred
+    evidence:
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 177
+        source: template
+        quote: "- Effect: Allow"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: template.yaml
+        line: 150
+        source: template
+        quote: "RECEIPTS_BUCKET: !Ref ReceiptsBucket"
+      - repo: shop-checkout
+        commit: 56d678aa6324db506cd38c1f5baee26d9f666bc0
+        path: src/send_receipt/app.py
+        line: 11
+        source: code
+        quote: s3.put_object(Bucket=os.environ["RECEIPTS_BUCKET"], Key=f"receipts/{order_id}.json", Body=json.dumps(event["detail"]))
+  - from: shop_bus
+    to: fulfilment_state_machine
+    kind: eventbridge_event
+    label: shop.payment PaymentTaken
+    confidence: declared
+    attrs:
+      source:
+        - shop.payment
+      detail_type:
+        - PaymentTaken
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 23
+        source: template
+        quote: '"Targets": [{'
+  - from: shop_bus
+    to: fulfilment_rule_dlq
+    kind: failure_to_dlq
+    label: undeliverable events
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 27
+        source: template
+        quote: '"DeadLetterConfig": { "Arn": { "Fn::GetAtt": ["FulfilmentRuleDLQ", "Arn"] } }'
+  - from: fulfilment_state_machine
+    to: reserve_stock_function
+    kind: invocation_or_api_call
+    label: task ReserveStock
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 46
+        source: template
+        quote: '"DefinitionString": {'
+  - from: fulfilment_state_machine
+    to: orders_table
+    kind: data_read_write
+    label: task MarkShipping
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 46
+        source: template
+        quote: '"DefinitionString": {'
+  - from: fulfilment_state_machine
+    to: label_queue
+    kind: sqs_message
+    label: task QueueLabel
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 46
+        source: template
+        quote: '"DefinitionString": {'
+  - from: reserve_stock_function
+    to: reserve_stock_dlq
+    kind: failure_to_dlq
+    label: on failure
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 63
+        source: template
+        quote: '"DeadLetterConfig": { "TargetArn": { "Fn::GetAtt": ["ReserveStockDLQ", "Arn"] } }'
+  - from: stock_stream
+    to: stock_report_function
+    kind: kinesis_stream
+    label: stream TRIM_HORIZON
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 74
+        source: template
+        quote: '"StockReportMapping": {'
+  - from: stock_report_function
+    to: stock_report_dlq
+    kind: failure_to_dlq
+    label: on failure (stream batch)
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 80
+        source: template
+        quote: '"DestinationConfig": { "OnFailure": { "Destination": { "Fn::GetAtt": ["StockReportDLQ", "Arn"] } } }'
+  - from: label_queue
+    to: print_label_function
+    kind: sqs_message
+    label: batch 5
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 101
+        source: template
+        quote: '"PrintLabelMapping": {'
+  - from: labels_bucket
+    to: notify_function
+    kind: s3_event
+    label: ObjectCreated labels/*.pdf
+    confidence: declared
+    attrs:
+      s3_prefix:
+        - labels/
+      s3_suffix:
+        - .pdf
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 125
+        source: template
+        quote: '"LambdaConfigurations": [{'
+  - from: labels_bucket
+    to: archive_queue
+    kind: s3_event
+    label: s3:ObjectRemoved:*
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 130
+        source: template
+        quote: '"QueueConfigurations": [{ "Event": "s3:ObjectRemoved:*", "Queue": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } }],'
+  - from: labels_bucket
+    to: shipped_topic
+    kind: s3_event
+    label: s3:ObjectCreated:Put
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 131
+        source: template
+        quote: '"TopicConfigurations": [{ "Event": "s3:ObjectCreated:Put", "Topic": { "Ref": "ShippedTopic" } }],'
+  - from: labels_bucket
+    to: default_event_bus
+    kind: s3_event
+    label: EventBridge notifications
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 132
+        source: template
+        quote: '"EventBridgeConfiguration": { "EventBridgeEnabled": true }'
+  - from: shipped_topic
+    to: archive_queue
+    kind: sns_message
+    label: subscription
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 141
+        source: template
+        quote: '{ "Protocol": "sqs", "Endpoint": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } },'
+  - from: shipped_topic
+    to: email_subscriber
+    kind: sns_message
+    label: subscription
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 142
+        source: template
+        quote: '{ "Protocol": "email", "Endpoint": "<email>" }'
+  - from: shipped_topic
+    to: notify_function
+    kind: sns_message
+    label: filter channel=email
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 146
+        source: template
+        quote: '"NotifySubscription": {'
+  - from: shipped_topic
+    to: notify_dlq
+    kind: failure_to_dlq
+    label: undeliverable messages
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 153
+        source: template
+        quote: '"RedrivePolicy": { "deadLetterTargetArn": { "Fn::GetAtt": ["NotifyDLQ", "Arn"] } }'
+  - from: notify_function
+    to: notify_failed_dlq
+    kind: failure_to_dlq
+    label: on failure (async)
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 182
+        source: template
+        quote: '"OnFailure": { "Destination": { "Fn::GetAtt": ["NotifyFailedDLQ", "Arn"] } }'
+  - from: notify_function
+    to: archive_queue
+    kind: sqs_message
+    label: on success
+    confidence: declared
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 181
+        source: template
+        quote: '"OnSuccess": { "Destination": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } },'
+  - from: reserve_stock_function
+    to: stock_stream
+    kind: data_read_write
+    label: PutRecord
+    confidence: inferred
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 205
+        source: template
+        quote: '{ "Effect": "Allow", "Action": ["kinesis:PutRecord"], "Resource": { "Fn::GetAtt": ["StockStream", "Arn"] } }'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 62
+        source: template
+        quote: '"Environment": { "Variables": { "STOCK_STREAM": { "Ref": "StockStream" } } },'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: src/reserve_stock/app.py
+        line: 12
+        source: code
+        quote: kinesis.put_record(StreamName=STREAM, PartitionKey=payload["order_id"], Data=json.dumps(payload).encode())
+  - from: print_label_function
+    to: labels_bucket
+    kind: data_read_write
+    label: PutObject
+    confidence: inferred
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 203
+        source: template
+        quote: '{ "Effect": "Allow", "Action": ["s3:PutObject"], "Resource": { "Fn::Sub": "${LabelsBucket.Arn}/*" } },'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 117
+        source: template
+        quote: '"Environment": { "Variables": { "LABELS_BUCKET": { "Ref": "LabelsBucket" } } }'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: src/print_label/app.py
+        line: 13
+        source: code
+        quote: bucket.put_object(Key=f"labels/{order['order_id']}.pdf", Body=b"%PDF-1.7 fixture")
+    spine: true
+  - from: notify_function
+    to: customers_table
+    kind: data_read_write
+    label: GetItem
+    confidence: inferred
+    evidence:
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 204
+        source: template
+        quote: '{ "Effect": "Allow", "Action": ["dynamodb:GetItem"], "Resource": { "Fn::GetAtt": ["CustomersTable", "Arn"] } },'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: infra/fulfilment.template.json
+        line: 172
+        source: template
+        quote: '"Environment": { "Variables": { "CUSTOMERS_TABLE": { "Ref": "CustomersTable" } } }'
+      - repo: shop-fulfilment
+        commit: 79f1b6d773f663d2b92b3a3801a5253ea5283b33
+        path: src/notify/app.py
+        line: 12
+        source: code
+        quote: 'dynamodb.get_item(TableName=os.getenv("CUSTOMERS_TABLE"), Key={"CustomerId": {"S": customer_id}})'
+  - from: hourly
+    to: replay_stuck_orders
+    kind: schedule
+    confidence: declared
+    evidence:
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 46
+        source: template
+        quote: '"Targets": [{ "Arn": { "Fn::GetAtt": ["ReplayStuckOrders9A1E7F2C", "Arn"] }, "Id": "Target0" }]'
+  - from: replay_stuck_orders
+    to: orders_table
+    kind: data_read_write
+    label: Scan, UpdateItem
+    confidence: inferred
+    evidence:
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 18
+        source: template
+        quote: '"Statement": [{'
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/ShopOpsStack.template.json
+        line: 36
+        source: template
+        quote: '"Environment": { "Variables": { "ORDERS_TABLE": "shop-<env>-orders" } }'
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/asset.3f9c2a7d/app.py
+        line: 9
+        source: code
+        quote: 'stuck = table.scan(FilterExpression="#s = :new", ExpressionAttributeNames={"#s": "Status"}, ExpressionAttributeValues={":new": "new"})'
+      - repo: shop-ops
+        commit: 3175669f75358eb614c1c66278d9f102fd88022d
+        path: cdk.out/asset.3f9c2a7d/app.py
+        line: 11
+        source: code
+        quote: 'table.update_item(Key={"OrderId": item["OrderId"]}, UpdateExpression="SET #s = :new", ExpressionAttributeNames={"#s": "Status"}, ExpressionAttributeValues={":ne'

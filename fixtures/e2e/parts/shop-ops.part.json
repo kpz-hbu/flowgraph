@@ -1,0 +1,345 @@
+{
+  "schema": "flowgraph/v1",
+  "meta": {
+    "title": "Shop data flow",
+    "description": "A fictional shop: orders come in through the checkout API, are routed by a table stream and paid from a queue; a rule on the checkout bus starts fulfilment, which reserves stock, prints labels and notifies customers.",
+    "source": "CloudFormation and SAM templates and handler code at the pinned commits",
+    "part": true,
+    "extraction": {
+      "targets": [
+        {
+          "repo": "shop-ops",
+          "ref": "main",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d"
+        }
+      ],
+      "tools": {
+        "flowgraph": "1.0.0"
+      },
+      "coverage": {
+        "resources_seen": 1,
+        "resources_mapped": 1,
+        "gaps": 2
+      },
+      "gaps": [
+        {
+          "repo": "shop-ops",
+          "path": "infra/alerts.tf",
+          "text": "Terraform is not read by the extractor (declares aws_sns_topic \"alerts\", shop-alerts); not drawn."
+        },
+        {
+          "repo": "shop-ops",
+          "path": "reports/cdk.json",
+          "text": "CDK app (ShopReportsStack, reports/app.py) with no synthesized cdk.out committed; CDK apps are never run, so its resources are unknown. Question for a person in the report."
+        }
+      ]
+    },
+    "assumptions": []
+  },
+  "icons": "aws",
+  "types": {
+    "lambda": {
+      "label": "Lambda",
+      "icon": "lambda",
+      "color": "t-lambda",
+      "role": "compute"
+    },
+    "step_function": {
+      "label": "Step Function",
+      "icon": "sfn",
+      "color": "t-sf",
+      "role": "compute"
+    },
+    "sqs_queue": {
+      "label": "SQS queue",
+      "icon": "sqs",
+      "color": "t-sqs",
+      "role": "queue"
+    },
+    "dlq": {
+      "label": "DLQ",
+      "icon": "sqs",
+      "color": "t-dlq",
+      "role": "dead_letter",
+      "attach": "owner",
+      "cross_group": "link"
+    },
+    "dynamodb_table": {
+      "label": "DynamoDB table",
+      "short": "Table",
+      "icon": "ddb",
+      "color": "t-ddb",
+      "role": "store",
+      "copy": "per_use"
+    },
+    "s3_bucket": {
+      "label": "S3 bucket",
+      "short": "Bucket",
+      "icon": "s3",
+      "color": "t-s3",
+      "role": "store",
+      "copy": "per_use"
+    },
+    "eventbridge_bus": {
+      "label": "EventBridge bus",
+      "icon": "eb",
+      "color": "t-bus",
+      "role": "bus"
+    },
+    "api": {
+      "label": "API",
+      "icon": "apigw",
+      "color": "t-api",
+      "role": "compute"
+    },
+    "sns_topic": {
+      "label": "SNS topic",
+      "icon": "sns",
+      "color": "t-sns",
+      "role": "bus"
+    },
+    "external": {
+      "label": "External",
+      "icon": "ext",
+      "color": "t-ext",
+      "role": "external"
+    }
+  },
+  "kinds": {
+    "api_request": {
+      "label": "API request",
+      "color": "k6",
+      "triggers": true,
+      "description": "An API route that invokes its integration."
+    },
+    "invocation_or_api_call": {
+      "label": "Invoke / API call",
+      "color": "k6",
+      "description": "A direct invoke, an on-success destination, a task call, or an event source without its own kind."
+    },
+    "s3_event": {
+      "label": "S3 event",
+      "color": "k1",
+      "triggers": true,
+      "description": "An S3 notification on a bucket."
+    },
+    "sqs_message": {
+      "label": "SQS message",
+      "color": "k2",
+      "triggers": true,
+      "description": "A message sent to or consumed from a queue."
+    },
+    "sns_message": {
+      "label": "SNS message",
+      "color": "k2",
+      "triggers": true,
+      "description": "A message published to or delivered from a topic."
+    },
+    "eventbridge_event": {
+      "label": "EventBridge event",
+      "color": "k3",
+      "triggers": true,
+      "description": "PutEvents, or a rule on a bus that targets a resource."
+    },
+    "schedule": {
+      "label": "Schedule",
+      "color": "k3",
+      "line": "dashed",
+      "triggers": true,
+      "description": "A scheduled rule or EventBridge Scheduler schedule."
+    },
+    "dynamodb_stream": {
+      "label": "DynamoDB stream",
+      "color": "k4",
+      "triggers": true,
+      "description": "An event source mapping on a table stream."
+    },
+    "kinesis_stream": {
+      "label": "Kinesis stream",
+      "color": "k4",
+      "triggers": true,
+      "description": "An event source mapping on a Kinesis stream."
+    },
+    "failure_to_dlq": {
+      "label": "Failure → DLQ",
+      "color": "k5",
+      "line": "dashed",
+      "failure": true,
+      "cross_group": "link",
+      "description": "Failed invocations or deliveries go to a dead-letter queue or an on-failure destination."
+    },
+    "data_read_write": {
+      "label": "Data read / write",
+      "color": "k7",
+      "line": "dotted",
+      "description": "A read or write that does not trigger anything by itself."
+    }
+  },
+  "groups": [
+    {
+      "id": "main",
+      "title": "Main journey: checkout API to shipping notification",
+      "short": "main journey",
+      "arrange": "stack"
+    },
+    {
+      "id": "side",
+      "title": "Other entry points",
+      "short": "other entry points",
+      "arrange": "row"
+    },
+    {
+      "id": "err",
+      "title": "Errors & alerts",
+      "short": "errors",
+      "arrange": "row"
+    }
+  ],
+  "group_rules": [
+    {
+      "when": {
+        "area": "errors"
+      },
+      "group": "err"
+    },
+    {
+      "group": "main"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "replay_stuck_orders",
+      "type": "lambda",
+      "name": "ReplayStuckOrders9A1E7F2C",
+      "key": "aws:lambda:function:ShopOpsStack/ReplayStuckOrders9A1E7F2C",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Lambda::Function",
+        "stack": "ShopOpsStack",
+        "logical_id": "ReplayStuckOrders9A1E7F2C"
+      },
+      "evidence": [
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 29,
+          "source": "template",
+          "quote": "\"ReplayStuckOrders9A1E7F2C\": {"
+        }
+      ],
+      "tags": {
+        "repo": "shop-ops",
+        "area": "ops"
+      },
+      "group": "side"
+    },
+    {
+      "id": "hourly",
+      "type": "external",
+      "name": "Schedule rate(1 hour)",
+      "key": "external:schedule:ShopOpsStack/HourlyE5F7A3B1",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::Events::Rule",
+        "stack": "ShopOpsStack",
+        "logical_id": "HourlyE5F7A3B1"
+      },
+      "evidence": [
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 44,
+          "source": "template",
+          "quote": "\"ScheduleExpression\": \"rate(1 hour)\","
+        }
+      ],
+      "tags": {
+        "repo": "shop-ops",
+        "area": "ops"
+      },
+      "group": "side"
+    },
+    {
+      "id": "shop_env_orders",
+      "type": "dynamodb_table",
+      "name": "shop-<env>-orders",
+      "key": "aws:dynamodb:table:shop-<env>-orders",
+      "resource": {
+        "provider": "aws",
+        "type": "AWS::DynamoDB::Table",
+        "physical_name": "shop-<env>-orders"
+      },
+      "evidence": [
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 36,
+          "source": "template",
+          "quote": "\"Environment\": { \"Variables\": { \"ORDERS_TABLE\": \"shop-<env>-orders\" } }"
+        }
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "hourly",
+      "to": "replay_stuck_orders",
+      "kind": "schedule",
+      "confidence": "declared",
+      "evidence": [
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 46,
+          "source": "template",
+          "quote": "\"Targets\": [{ \"Arn\": { \"Fn::GetAtt\": [\"ReplayStuckOrders9A1E7F2C\", \"Arn\"] }, \"Id\": \"Target0\" }]"
+        }
+      ]
+    },
+    {
+      "from": "replay_stuck_orders",
+      "to": "shop_env_orders",
+      "kind": "data_read_write",
+      "label": "Scan, UpdateItem",
+      "confidence": "inferred",
+      "evidence": [
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 18,
+          "source": "template",
+          "quote": "\"Statement\": [{"
+        },
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/ShopOpsStack.template.json",
+          "line": 36,
+          "source": "template",
+          "quote": "\"Environment\": { \"Variables\": { \"ORDERS_TABLE\": \"shop-<env>-orders\" } }"
+        },
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/asset.3f9c2a7d/app.py",
+          "line": 9,
+          "source": "code",
+          "quote": "stuck = table.scan(FilterExpression=\"#s = :new\", ExpressionAttributeNames={\"#s\": \"Status\"}, ExpressionAttributeValues={\":new\": \"new\"})"
+        },
+        {
+          "repo": "shop-ops",
+          "commit": "3175669f75358eb614c1c66278d9f102fd88022d",
+          "path": "cdk.out/asset.3f9c2a7d/app.py",
+          "line": 11,
+          "source": "code",
+          "quote": "table.update_item(Key={\"OrderId\": item[\"OrderId\"]}, UpdateExpression=\"SET #s = :new\", ExpressionAttributeNames={\"#s\": \"Status\"}, ExpressionAttributeValues={\":ne"
+        }
+      ]
+    }
+  ]
+}
