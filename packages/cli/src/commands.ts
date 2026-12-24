@@ -53,7 +53,7 @@ export async function svgFor(g: SourceGraph, file: string, theme: 'light' | 'dar
 }
 
 register('render', {
-  usage: 'render <graph> --svg|--png <out> [--dark] [--scale 2]   Static image (PNG uses Playwright Chromium)',
+  usage: 'render <graph> --svg|--png <out> [--dark] [--scale 2] [--theme <css>]   Static image (PNG uses Playwright Chromium)',
   async run(a: Args) {
     const svgOut = str(a.flags.svg), pngOut = str(a.flags.png);
     if (!svgOut && !pngOut) throw new UsageError('render needs --svg <out> or --png <out>');

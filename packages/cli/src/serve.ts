@@ -199,7 +199,8 @@ register('serve', {
     const port = Number(a.flags.port ?? 4173);
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError('--port must be a port number');
     if (!['127.0.0.1', 'localhost', '::1'].includes(host)) process.stderr.write(`warning: serving on ${host}, which other machines may reach. Graphs can describe internal infrastructure.\n`);
-    // --allow-remote is accepted for forward compatibility; serve never fetches remote URLs.
+    // serve has no feature that fetches a remote URL, so --allow-remote has nothing to allow.
+    if (a.flags['allow-remote']) process.stderr.write('warning: --allow-remote has no effect; serve never fetches remote URLs\n');
     const store = new Store(process.cwd());
     const watchers = watchPaths(store, a._);
     for (const p of a._) if (!existsSync(p)) process.stderr.write(`${p} does not exist yet; it is shown as soon as it is written\n`);

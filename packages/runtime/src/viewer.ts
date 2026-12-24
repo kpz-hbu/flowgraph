@@ -392,7 +392,7 @@ export class Viewer {
       h('li', { class: 'sub' }, h('b', {}, 'Icons')),
       ...[...icons].map(([id, title]) => h('li', {}, s('svg', { width: '24', height: '24', 'aria-hidden': 'true' }, s('use', { href: `#ic-${id}` })) as unknown as Node, title)),
       Object.values(g.types).some(t => t.attach === 'owner') ? h('li', {}, sw('var(--t-dlq)'), 'Tag under a component: its dead-letter queue') : null,
-      h('li', {}, sw('var(--lane)', true), 'Dashed chip or box: a per-use copy of a component'),
+      h('li', {}, sw('var(--lane)', true), 'Dashed chip or box: a copy of a component drawn in more than one place (per use, per channel, or from another section)'),
       g.edges.some(e => e.confidence === 'assumed') ? h('li', {}, this.swatchAssumed(), 'Faint sparse dash: an assumed connection') : null),
     h('p', { class: 'note', id: 'legN' }, 'Components are ordered by how data moves through them, from the top. Each read or write of a shared store is a small chip with a dashed border under the component that does it. A box marked ↗ is a copy of a component that lives in another section; click it to see every place it appears.'));
     d.showModal();

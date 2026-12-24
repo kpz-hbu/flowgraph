@@ -50,6 +50,8 @@ The owner accepted every recommendation.
 - **Edges between two laid-out nodes in different groups** with `cross_group: link` are drawn as curves, like the page's DLQ links. The page did not draw them at all (the reference graph has none).
 - **Extraction rules** (`check`, when `meta.extraction` or `meta.part` is present): evidence on every node and edge; confidence on every edge; `resource` when a node has template evidence; every `assumed` edge named in `meta.assumptions[].affects` (as `from>to` or edge id); evidence repos listed in `meta.extraction.targets`; `key` on nodes with a resource (error in partial files, warning otherwise); no 12-digit account ids in names.
 - **Warnings beyond the design doc:** `unused-channel` (a channel on an edge without a split end) and `no-group` (no rule matches; the node goes to the first group).
+- **Dark mode follows the system setting only.** The page has no theme switch, as in the original page; `render --dark` and Playwright's `colorScheme` select dark output.
+- **`serve --allow-remote`** is accepted and warns that it has no effect: serve has no feature that fetches a remote URL, so the spec's rule holds without it.
 - **`flowgraph check` prints JSON by default**, like the other extractor tools; `--text` prints `file:line:col: severity code: message`. Exit 1 on errors, 2 on usage errors.
 
 ## Schema additions
