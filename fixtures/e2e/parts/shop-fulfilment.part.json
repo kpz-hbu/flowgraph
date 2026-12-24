@@ -2,7 +2,7 @@
   "schema": "flowgraph/v1",
   "meta": {
     "title": "Shop data flow",
-    "description": "A fictional shop: orders come in through the checkout API, are routed by a table stream and paid from a queue; a rule on the checkout bus starts fulfilment, which reserves stock, prints labels and notifies customers.",
+    "description": "Orders come in through the checkout API, are routed by a table stream and paid from a queue; a PaymentTaken event on the checkout bus starts receipts and the fulfilment state machine, which reserves stock, prints labels and notifies.",
     "source": "CloudFormation and SAM templates and handler code at the pinned commits",
     "part": true,
     "extraction": {
@@ -153,10 +153,10 @@
       "label": "Kinesis stream",
       "color": "k4",
       "triggers": true,
-      "description": "An event source mapping on a Kinesis stream."
+      "description": "Records put into a Kinesis stream, or read from it by an event source mapping."
     },
     "failure_to_dlq": {
-      "label": "Failure → DLQ",
+      "label": "Failure \u2192 DLQ",
       "color": "k5",
       "line": "dashed",
       "failure": true,
@@ -173,7 +173,7 @@
   "groups": [
     {
       "id": "main",
-      "title": "Main journey: checkout API to shipping notification",
+      "title": "Main journey: checkout API to shipping notifications",
       "short": "main journey",
       "arrange": "stack"
     },
@@ -226,7 +226,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "notify"
+        "area": "customers"
       }
     },
     {
@@ -253,7 +253,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "payment"
+        "area": "fulfilment"
       }
     },
     {
@@ -307,7 +307,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "fulfilment"
+        "area": "stock"
       }
     },
     {
@@ -334,7 +334,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "fulfilment"
+        "area": "stock"
       }
     },
     {
@@ -442,7 +442,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "shipping"
+        "area": "labels"
       }
     },
     {
@@ -469,7 +469,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "shipping"
+        "area": "labels"
       }
     },
     {
@@ -496,7 +496,7 @@
       ],
       "tags": {
         "repo": "shop-fulfilment",
-        "area": "shipping"
+        "area": "labels"
       }
     },
     {
@@ -695,11 +695,7 @@
           "source": "template",
           "quote": "\"EventBridgeConfiguration\": { \"EventBridgeEnabled\": true }"
         }
-      ],
-      "tags": {
-        "repo": "shop-fulfilment",
-        "area": "shipping"
-      }
+      ]
     },
     {
       "id": "email_subscriber",
@@ -732,7 +728,7 @@
       "from": "shop_env_bus",
       "to": "fulfilment_state_machine",
       "kind": "eventbridge_event",
-      "label": "shop.payment PaymentTaken",
+      "label": "source=shop.payment detail-type=PaymentTaken",
       "confidence": "declared",
       "attrs": {
         "source": [
@@ -893,7 +889,7 @@
       "from": "labels_bucket",
       "to": "notify_function",
       "kind": "s3_event",
-      "label": "ObjectCreated labels/*.pdf",
+      "label": "s3:ObjectCreated:* \u00b7 prefix labels/ \u00b7 suffix .pdf",
       "confidence": "declared",
       "attrs": {
         "s3_prefix": [
@@ -1070,7 +1066,7 @@
     {
       "from": "reserve_stock_function",
       "to": "stock_stream",
-      "kind": "data_read_write",
+      "kind": "kinesis_stream",
       "label": "PutRecord",
       "confidence": "inferred",
       "evidence": [

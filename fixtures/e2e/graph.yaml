@@ -1,7 +1,7 @@
 schema: flowgraph/v1
 meta:
   title: Shop data flow
-  description: "A fictional shop: orders come in through the checkout API, are routed by a table stream and paid from a queue; a rule on the checkout bus starts fulfilment, which reserves stock, prints labels and notifies customers."
+  description: Orders come in through the checkout API, are routed by a table stream and paid from a queue; a PaymentTaken event on the checkout bus starts receipts and the fulfilment state machine, which reserves stock, prints labels and notifies.
   source: CloudFormation and SAM templates and handler code at the pinned commits
   extraction:
     targets:
@@ -23,10 +23,10 @@ meta:
     gaps:
       - repo: shop-ops
         path: infra/alerts.tf
-        text: Terraform is not read by the extractor (declares aws_sns_topic "alerts", shop-alerts); not drawn.
+        text: Terraform is not read by the extractor (declares an SNS topic shop-alerts)
       - repo: shop-ops
         path: reports/cdk.json
-        text: CDK app (ShopReportsStack, reports/app.py) with no synthesized cdk.out committed; CDK apps are never run, so its resources are unknown. Question for a person in the report.
+        text: CDK app (ShopReportsStack) with no synthesized cdk.out committed; CDK apps are never run
 icons: aws
 types:
   lambda:
@@ -135,7 +135,7 @@ kinds:
     label: Kinesis stream
     color: k4
     triggers: true
-    description: An event source mapping on a Kinesis stream.
+    description: Records put into a Kinesis stream, or read from it by an event source mapping.
   failure_to_dlq:
     label: Failure → DLQ
     color: k5
@@ -150,7 +150,7 @@ kinds:
     description: A read or write that does not trigger anything by itself.
 groups:
   - id: main
-    title: "Main journey: checkout API to shipping notification"
+    title: "Main journey: checkout API to shipping notifications"
     short: main journey
     arrange: stack
   - id: side
@@ -258,7 +258,7 @@ nodes:
         quote: "OrderRouterFunction:"
     tags:
       repo: shop-checkout
-      area: checkout
+      area: routing
   - id: order_router_dlq
     type: dlq
     name: shop-<env>-dlq-order-router
@@ -278,7 +278,7 @@ nodes:
         quote: "OrderRouterDLQ:"
     tags:
       repo: shop-checkout
-      area: checkout
+      area: routing
   - id: payment_queue
     type: sqs_queue
     name: shop-<env>-payment
@@ -364,7 +364,7 @@ nodes:
         quote: '"EventBusName": { "Fn::Sub": "shop-${Environment}-bus" },'
     tags:
       repo: shop-checkout
-      area: payment
+      area: events
   - id: send_receipt_function
     type: lambda
     name: shop-<env>-send-receipt
@@ -404,7 +404,7 @@ nodes:
         quote: "ReceiptRuleDLQ:"
     tags:
       repo: shop-checkout
-      area: payment
+      area: receipt
   - id: receipts_bucket
     type: s3_bucket
     name: shop-<env>-receipts-<acct>
@@ -469,7 +469,7 @@ nodes:
         quote: "CUSTOMERS_TABLE: !Sub shop-${Env}-customers"
     tags:
       repo: shop-fulfilment
-      area: notify
+      area: customers
   - id: fulfilment_rule_dlq
     type: dlq
     name: shop-<env>-dlq-fulfilment-rule
@@ -489,7 +489,7 @@ nodes:
         quote: '"FulfilmentRuleDLQ": {'
     tags:
       repo: shop-fulfilment
-      area: payment
+      area: fulfilment
   - id: fulfilment_state_machine
     type: step_function
     name: shop-<env>-fulfilment
@@ -529,7 +529,7 @@ nodes:
         quote: '"ReserveStockFunction": {'
     tags:
       repo: shop-fulfilment
-      area: fulfilment
+      area: stock
   - id: reserve_stock_dlq
     type: dlq
     name: shop-<env>-dlq-reserve-stock
@@ -549,7 +549,7 @@ nodes:
         quote: '"ReserveStockDLQ": {'
     tags:
       repo: shop-fulfilment
-      area: fulfilment
+      area: stock
   - id: stock_stream
     type: kinesis_stream
     name: shop-<env>-stock
@@ -629,7 +629,7 @@ nodes:
         quote: '"LabelQueue": {'
     tags:
       repo: shop-fulfilment
-      area: shipping
+      area: labels
   - id: print_label_function
     type: lambda
     name: shop-<env>-print-label
@@ -649,7 +649,7 @@ nodes:
         quote: '"PrintLabelFunction": {'
     tags:
       repo: shop-fulfilment
-      area: shipping
+      area: labels
   - id: labels_bucket
     type: s3_bucket
     name: shop-<env>-labels-<acct>
@@ -669,7 +669,7 @@ nodes:
         quote: '"LabelsBucket": {'
     tags:
       repo: shop-fulfilment
-      area: shipping
+      area: labels
   - id: shipped_topic
     type: sns_topic
     name: shop-<env>-shipped
@@ -785,9 +785,6 @@ nodes:
         line: 132
         source: template
         quote: '"EventBridgeConfiguration": { "EventBridgeEnabled": true }'
-    tags:
-      repo: shop-fulfilment
-      area: shipping
   - id: email_subscriber
     type: external
     name: email subscriber
@@ -922,7 +919,7 @@ edges:
   - from: shop_bus
     to: send_receipt_function
     kind: eventbridge_event
-    label: shop.payment PaymentTaken
+    label: source=shop.payment detail-type=PaymentTaken
     confidence: declared
     attrs:
       source:
@@ -1096,7 +1093,7 @@ edges:
   - from: shop_bus
     to: fulfilment_state_machine
     kind: eventbridge_event
-    label: shop.payment PaymentTaken
+    label: source=shop.payment detail-type=PaymentTaken
     confidence: declared
     attrs:
       source:
@@ -1209,7 +1206,7 @@ edges:
   - from: labels_bucket
     to: notify_function
     kind: s3_event
-    label: ObjectCreated labels/*.pdf
+    label: s3:ObjectCreated:* · prefix labels/ · suffix .pdf
     confidence: declared
     attrs:
       s3_prefix:
@@ -1333,7 +1330,7 @@ edges:
         quote: '"OnSuccess": { "Destination": { "Fn::GetAtt": ["ArchiveQueue", "Arn"] } },'
   - from: reserve_stock_function
     to: stock_stream
-    kind: data_read_write
+    kind: kinesis_stream
     label: PutRecord
     confidence: inferred
     evidence:
