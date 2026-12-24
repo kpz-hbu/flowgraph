@@ -17,7 +17,7 @@ export interface SdkCall {
   via?: string;
 }
 
-/** Wrapper library module (`ervive2_lib_ddb_helper`) to the catalogue service its classes call. */
+/** Wrapper library module (`acme_lib_ddb_helper`) to the catalogue service its classes call. */
 export type Wrappers = Record<string, string>;
 
 export interface CodePlugin {
