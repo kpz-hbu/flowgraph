@@ -74,20 +74,27 @@ flowgraph scan <repo> > work/<repo>.scan.json
 
 ### 3 · Read each template
 
+Run `resources` on every template of every repository first; its `exports[]` let the other tools resolve `Fn::ImportValue` across repositories. Then, per template:
+
 ```sh
-flowgraph resources <repo>/<template> --root <repo> [--env prod] > work/<repo>.resources.json
-flowgraph links     <repo>/<template> --root <repo> [--env prod] > work/<repo>.links.json
-flowgraph access    <repo>/<template> --root <repo> [--env prod] > work/<repo>.access.json
-flowgraph code-refs <repo> --access work/<repo>.access.json      > work/<repo>.code-refs.json
+flowgraph resources <repo>/<template> --root <repo> [--env prod] > work/<repo>.resources.json   # every repository, first
+X=$(for f in work/*.resources.json; do printf -- '--exports %s ' "$f"; done)
+flowgraph links     <repo>/<template> --root <repo> [--env prod] $X > work/<repo>.links.json
+flowgraph access    <repo>/<template> --root <repo> [--env prod] $X [--code-map build/*/dist=code/*/src] > work/<repo>.access.json
+flowgraph code-refs <repo> --access work/<repo>.access.json [--sdk-wrapper <module>=<service>]… > work/<repo>.code-refs.json
 flowgraph sfn       <repo>/<template> --root <repo> --id <StateMachineLogicalId>   # optional: the states, if you need them
 ```
 
-Use the same `--root` and `--env` (from `scan`'s `env_names`) for every template call on a repository (`code-refs` takes neither; it reads both from the access file). With several templates in one repository, give each output file its own name. `scan` and `resources` can count differently: SAM creates an API (`ServerlessRestApi`, `ServerlessHttpApi`) for functions with `Api` or `HttpApi` events and no `RestApiId`; it is not in the template, `resources` lists it with `implicit: true`, and it is a node like any other.
+- **`--exports`**: with the other repositories' `resources` output, an import of a table, queue, function or bus another repository exports becomes that resource, with its key and name; without it, it stays `<import:name>` and the edge points at an export node. `<stack>` in an export name matches any stack name.
+- **`--code-map`**: when `access` prints `code: null` with a `code_uri` (the template's `CodeUri` is build output that is not committed, such as `./build/<fn>/dist`), find the build script that fills it (`Makefile`, `scripts/install.sh`, `package.json`) and map the folder back to the source it copies, with `*` for the function folder. `access` reports the rule it used as `code_mapped_from`; say so in the report.
+- **`--sdk-wrapper`**: when handlers reach AWS through an in-house library instead of `boto3` (a class imported from a module such as `acme_lib_ddb_helper`, built with a resource name from `os.environ`), name the module and its service (`dynamodb`, `s3`, `sqs`, `sns`, `eventbridge`, `lambda`, `sfn`, `kinesis`). Confirm the service from the library's name or its repository; never guess. A wrapper call's operations are not in the code, so the edge label lists the granted actions instead, and the evidence still cites grant, variable and call. Python only.
+
+Use the same `--root`, `--env` (from `scan`'s `env_names`) and `--exports` for every template call on a repository (`code-refs` takes neither; it reads both from the access file). With several templates in one repository, give each output file its own name. `scan` and `resources` can count differently: SAM creates an API (`ServerlessRestApi`, `ServerlessHttpApi`) for functions with `Api` or `HttpApi` events and no `RestApiId`; it is not in the template, `resources` lists it with `implicit: true`, and it is a node like any other.
 
 - `resources`: one row per resource. A row with `node` is a node to write; copy `node` as it is (`id`, `type`, `name`, `key`, `resource`, `evidence`). A row with `ignored` (IAM roles and policies, log groups, permissions, versions, aliases, layers, alarms, and resources drawn as edges such as rules and event source mappings) is not a node. A row whose `node.type` is `null` is a resource type the catalogue does not map (for example `AWS::Cognito::UserPool`): add a type for it to `types` (see "Types and kinds"), set the node's `type` to it, and draw it; or list the resource as a gap.
 - `links`: declared edges. Each link has `edge`, the edge to write: copy it as it is (it already has `confidence: declared` and its evidence). Write the `edge`, never the link itself: the link's own `from` and `to` describe the endpoints and are not edge fields. `external[]` lists every endpoint this template refers to but does not define, each with `node`, the node to write: copy it as it is (see "Nodes this template does not define"). `gaps` lists links the tool could not resolve; read the cited line and decide.
 - `access`: `functions[]`, each with `env[]` (`name`, `value`, and `ref`, the endpoint, when it names a resource) and `grants[]` (`actions`, and `resources[]` with `text` and `end`, the endpoint). Secret values are already `redacted`.
-- `code-refs`: SDK calls per handler (Python boto3 and JavaScript or TypeScript AWS SDK v3). `inferred[]` are edges where grant, variable and call agree; copy each item's `edge` as it is (it has `confidence: inferred` and the three evidence entries). As in `links`, the item's `from` and `to` describe the endpoints, and `external[].node` is a node to write for each target the template does not define. `unmatched[]` are calls missing a signal; they are not edges. Mention the ones that look like real data flow in the report.
+- `code-refs`: SDK calls per handler (Python boto3 and JavaScript or TypeScript AWS SDK v3). `inferred[]` are edges where grant, variable and call agree; copy each item's `edge` as it is (it has `confidence: inferred` and the three evidence entries). As in `links`, the item's `from` and `to` describe the endpoints, and `external[].node` is a node to write for each target the template does not define. `unmatched[]` are calls missing a signal; they are not edges. Mention the ones that look like real data flow in the report. Never write an inferred edge by hand: when the three signals exist but `code-refs` misses one, fix the input (`--exports`, `--code-map`, `--sdk-wrapper`) and rerun it; if it still misses, the edge is `assumed` with an assumption that cites the three lines.
 
 ### 4 · Link
 
