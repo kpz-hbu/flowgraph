@@ -274,8 +274,8 @@ describe('resources', () => {
     ]);
   });
   it('a type outside the catalogue has no node type but still a key', () => {
-    const r = tool('resources', 'template.yaml', 'parsers').resources;
-    expect(r.find((x: { logical_id: string }) => x.logical_id === 'Users')).toMatchObject({ node_type: null, key: 'aws:cognito:user-pool:parsers/Users' });
+    const r = tool('resources', 'template.yaml', 'shop-returns').resources;
+    expect(r.find((x: { logical_id: string }) => x.logical_id === 'ReturnsArchive')).toMatchObject({ node_type: null, key: 'aws:glue:database:shop-returns/ReturnsArchive' });
     const ff = tool('resources', 'infra/fulfilment.template.json', 'shop-fulfilment').resources;
     expect(ff.find((x: { logical_id: string }) => x.logical_id === 'StockStream')).toMatchObject({ node_type: 'kinesis_stream', key: 'aws:kinesis:stream:shop-<env>-stock' });
   });
@@ -387,36 +387,59 @@ describe('code-refs', () => {
 });
 
 describe('code in a build folder, wrapper libraries and imports from another repository', () => {
-  const exportsOf = tmp + 'checkout.resources.json';
-  const ret = (extra: string[] = []) => tool('access', 'template.yaml', 'shop-returns', ['--exports', exportsOf, ...extra]);
-  beforeAll(() => writeFileSync(exportsOf, run(['resources', 'fixtures/cfn/shop-checkout/template.yaml', '--root', 'fixtures/cfn/shop-checkout']).stdout));
+  const exportsOf = tmp + 'checkout.resources.json', roles = tmp + 'security.resources.json';
+  const ret = (extra: string[] = []) => tool('access', 'template.yaml', 'shop-returns', ['--exports', exportsOf, '--exports', roles, ...extra]);
+  beforeAll(() => {
+    writeFileSync(exportsOf, run(['resources', 'fixtures/cfn/shop-checkout/template.yaml', '--root', 'fixtures/cfn/shop-checkout']).stdout);
+    writeFileSync(roles, run(['resources', 'fixtures/cfn/shop-security/template.yaml', '--root', 'fixtures/cfn/shop-security']).stdout);
+  });
   it('an EnvironmentType parameter renders as <env>', () => {
     const r = tool('resources', 'template.yaml', 'shop-returns').resources;
-    expect(r.map((x: { physical_name: string }) => x.physical_name)).toEqual(['shop-returns-<env>', 'shop-returns-<env>']);
+    expect(r.map((x: { physical_name: string }) => x.physical_name).slice(0, 3)).toEqual(['shop-returns-<env>', 'shop-refund-<env>', 'shop-returns-<env>']);
   });
   it('access reports a missing code path, and --code-map reads the source folder instead', () => {
     expect(ret().functions[0]).toMatchObject({ code: null, code_uri: 'build/returns/dist' });
+    expect(cli(['access', 'fixtures/cfn/shop-returns/template.yaml', '--code-map', 'build']).code).toBe(1);
     expect(ret(['--code-map', 'build/*/dist=code/*/src']).functions[0]).toMatchObject({ code: 'code/returns/src', code_uri: 'build/returns/dist', code_mapped_from: 'build/*/dist=code/*/src' });
   });
   it('--exports resolves an import of another repository\'s export to its resource', () => {
     const g = ret().functions[0].grants.find((x: { actions: string[] }) => x.actions.includes('dynamodb:GetItem'));
-    expect(g.resources[0]).toMatchObject({ text: 'arn:aws:dynamodb:<region>:<acct>:table/shop-<env>-orders', end: { key: 'aws:dynamodb:table:shop-<env>-orders' } });
+    // the exporting repository's node id, so every repository names the table the same way
+    expect(g.resources[0]).toMatchObject({ text: 'arn:aws:dynamodb:<region>:<acct>:table/shop-<env>-orders', end: { id: 'orders_table', key: 'aws:dynamodb:table:shop-<env>-orders' } });
     expect(tool('access', 'template.yaml', 'shop-returns').functions[0].grants[0].resources[0].text).toContain('<import:shop-<env>-orders-table>');
+  });
+  it('a role imported from another repository brings its grants, with their evidence there', () => {
+    const f = ret().functions.find((x: { id: string }) => x.id === 'refund_function');
+    expect(f.role).toBe('shop-security:RefundRole');
+    expect(f.grants).toMatchObject([{ source: 'imported-role:shop-security/RefundRole', actions: ['dynamodb:UpdateItem'], evidence: { repo: 'shop-security', line: 22 }, resources: [{ end: { id: 'orders_table', key: 'aws:dynamodb:table:shop-<env>-orders' } }] }]);
   });
   it('--sdk-wrapper turns wrapper classes built on an environment variable into calls, and follows every import', () => {
     const acc = tmp + 'returns.access.json';
     writeFileSync(acc, JSON.stringify(ret(['--code-map', 'build/*/dist=code/*/src'])));
     const plain = run(['code-refs', 'fixtures/cfn/shop-returns', '--access', acc]).data;
     expect(plain.handlers[0].files).toEqual(['code/returns/src/function.py', 'code/returns/src/returns/adapters/orders.py', 'code/returns/src/returns/adapters/queue.py']);
+    expect(plain.handlers[1].files).toEqual(['code/returns/src/refund.py', 'code/returns/src/returns/adapters/orders.py']);
     expect(plain.inferred).toEqual([]);
     const r = run(['code-refs', 'fixtures/cfn/shop-returns', '--access', acc, '--sdk-wrapper', 'shoplib_ddb=dynamodb', '--sdk-wrapper', 'shoplib_sqs=sqs']).data;
     expect(r.handlers[0].calls.map((c: { service: string; via: string; resource: { env: string } }) => [c.service, c.via, c.resource.env])).toEqual([['dynamodb', 'shoplib_ddb', 'ORDERS_TABLE'], ['sqs', 'shoplib_sqs', 'RETURNS_QUEUE_URL']]);
     expect(r.inferred.map(({ edge: e }: { edge: { from: string; to: string; kind: string; label: string } }) => `${e.from}>${e.to} ${e.kind} ${e.label}`)).toEqual([
-      'returns_function>shop_env_orders data_read_write GetItem, UpdateItem',
+      'returns_function>orders_table data_read_write GetItem, UpdateItem',
       'returns_function>returns_queue sqs_message SendMessage',
+      'refund_function>orders_table data_read_write UpdateItem',
     ]);
+    expect(r.unmatched).toEqual([]);
     expect(r.external[0].node).toMatchObject({ key: 'aws:dynamodb:table:shop-<env>-orders', resource: { type: 'AWS::DynamoDB::Table' } });
     expect(cli(['code-refs', 'fixtures/cfn/shop-returns', '--sdk-wrapper', 'shoplib_ddb']).code).toBe(2);
+  });
+  it('links keeps apart two resources that other repositories export under the same node id', () => {
+    const t = tmp + 'two-queues.yaml';
+    writeFileSync(t, `Resources:\n  Fn:\n    Type: AWS::Lambda::Function\n    Properties: {FunctionName: fn, Runtime: python3.13, Handler: a.h, Code: {ZipFile: x}}\n`
+      + `  A:\n    Type: AWS::Lambda::EventSourceMapping\n    Properties: {FunctionName: !Ref Fn, EventSourceArn: !ImportValue shop-checkout-x-q-arn}\n`
+      + `  B:\n    Type: AWS::Lambda::EventSourceMapping\n    Properties: {FunctionName: !Ref Fn, EventSourceArn: !ImportValue shop-other-x-q-arn}\n`);
+    const node = (repo: string, name: string) => ({ logical_id: 'Q', node: { id: 'q', type: 'sqs_queue', name, resource: { provider: 'aws', type: 'AWS::SQS::Queue', stack: repo, logical_id: 'Q', physical_name: name } } });
+    for (const repo of ['shop-checkout', 'shop-other']) writeFileSync(tmp + repo + '.q.json', JSON.stringify({ repo, resources: [node(repo, repo + '-q')], exports: [{ name: '<stack>-x-q-arn', logical_id: 'Q', key: `aws:sqs:queue:${repo}-q`, line: 1 }] }));
+    const r = run(['links', t, '--exports', tmp + 'shop-checkout.q.json', '--exports', tmp + 'shop-other.q.json']).data;
+    expect(r.links.map((l: { edge: { from: string } }) => l.edge.from).sort()).toEqual(['q', 'shop_other_q']);
   });
 });
 
@@ -520,10 +543,10 @@ describe('coverage', () => {
     const r = run(['coverage', tmp + 'ff.yaml', scanTo('shop-fulfilment')]).data;
     expect(r.items.find((i: { logical_id: string }) => i.logical_id === 'CustomersTable')).toMatchObject({ status: 'gap', reason: 'drawn in the checkout graph' });
     expect(r.unexplained).toEqual([expect.objectContaining({ logical_id: 'StockStream', reason: 'not in the graph' })]);
-    const p = graphFor('parsers', 'template.yaml', ['Users']);
-    writeFileSync(tmp + 'parsers.yaml', stringify(p));
-    const pr = run(['coverage', tmp + 'parsers.yaml', scanTo('parsers')]).data;
-    expect(pr.unexplained).toContainEqual(expect.objectContaining({ logical_id: 'Users', reason: 'type AWS::Cognito::UserPool is not in the catalogue; map it to a node or list it as a gap' }));
+    const p = graphFor('shop-returns', 'template.yaml', ['ReturnsArchive']);
+    writeFileSync(tmp + 'returns.yaml', stringify(p));
+    const pr = run(['coverage', tmp + 'returns.yaml', scanTo('shop-returns')]).data;
+    expect(pr.unexplained).toEqual([expect.objectContaining({ logical_id: 'ReturnsArchive', reason: 'type AWS::Glue::Database is not in the catalogue; map it to a node or list it as a gap' })]);
     expect(r.counts_match).toBe(false);
     expect(r.next).toContain('copy by_repo[<repo>]');
   });

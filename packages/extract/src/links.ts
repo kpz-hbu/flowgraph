@@ -37,7 +37,7 @@ export function links(t: Template): LinksReport {
     if (!from || !to) { gaps.push({ line, text: `${source}: ${!from ? 'source' : 'target'} could not be resolved` }); return; }
     // an endpoint this template does not define is named on the construct's line, unless a closer line is known
     if (!ev) { if (from.external && !from.line) from = { ...from, line }; if (to.external && !to.line) to = { ...to, line }; }
-    const k = `${from.id}>${to.id}>${kind}`;
+    const k = `${from.key ?? from.id}>${to.key ?? to.id}>${kind}`;
     const evidence = ev ?? t.evidence(line);
     const prev = out.get(k);
     if (prev) {

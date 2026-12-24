@@ -1,0 +1,32 @@
+# Made-up repository: roles kept in their own stack and exported; shop-returns imports one.
+AWSTemplateFormatVersion: '2010-09-09'
+Parameters:
+  EnvironmentType:
+    Type: String
+Resources:
+  RefundRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: {Service: lambda.amazonaws.com}
+            Action: sts:AssumeRole
+  RefundPolicy:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: refund
+      Roles: [!Ref RefundRole]
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Action: dynamodb:UpdateItem
+            Resource: !Sub
+              - arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Table}
+              - Table: !ImportValue
+                  Fn::Sub: shop-${EnvironmentType}-orders-table
+Outputs:
+  RefundRoleArn:
+    Value: !GetAtt RefundRole.Arn
+    Export:
+      Name: !Sub ${AWS::StackName}-refund-role-arn

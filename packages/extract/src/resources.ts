@@ -1,6 +1,7 @@
 // resources <template>: each resource with logical id, type, physical name, key, node type and key properties.
 import { catalogue } from './catalogue.ts';
 import { isObj, Template, type Evidence, type Json, type Obj } from './template.ts';
+import { roleGrants, type Grant } from './access.ts';
 
 export interface ResourceRow {
   logical_id: string;
@@ -26,7 +27,8 @@ export interface ResourcesReport {
   template: string; repo: string; commit?: string; format: 'sam' | 'cloudformation'; stack: string;
   parameters: { name: string; default?: Json; placeholder: string }[];
   resources: ResourceRow[];
-  exports: { name: string; logical_id?: string; key?: string; line: number }[];
+  /** An exported IAM role also lists its grants, so a function in another repository that imports the role gets them. */
+  exports: { name: string; logical_id?: string; key?: string; line: number; grants?: Grant[] }[];
   errors: string[];
 }
 
@@ -84,7 +86,8 @@ export function resources(t: Template): ResourcesReport {
     const name = t.str(o.Export.Name);
     if (!name) return [];
     const r = t.refOf(o.Value);
-    return [{ name, ...(r?.logical_id ? { logical_id: r.logical_id } : {}), ...(r?.key ? { key: r.key } : {}), line: t.line(outputs, k) }];
+    const role = r?.logical_id && t.typeOf(r.logical_id) === 'AWS::IAM::Role' ? roleGrants(t, r.logical_id) : undefined;
+    return [{ name, ...(r?.logical_id ? { logical_id: r.logical_id } : {}), ...(r?.key ? { key: r.key } : {}), line: t.line(outputs, k), ...(role ? { grants: role } : {}) }];
   });
   const parameters = Object.entries(t.parameters).map(([name, p]) => {
     const def = isObj(p) ? p.Default : undefined;

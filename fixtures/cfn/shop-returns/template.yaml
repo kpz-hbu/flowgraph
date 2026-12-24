@@ -30,7 +30,25 @@ Resources:
             - Effect: Allow
               Action: sqs:SendMessage
               Resource: !GetAtt ReturnsQueue.Arn
+  RefundFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-refund-${EnvironmentType}
+      Runtime: python3.13
+      Handler: refund.handler
+      CodeUri: ./build/returns/dist
+      Role:
+        Fn::ImportValue: !Sub shop-security-${EnvironmentType}-refund-role-arn
+      Environment:
+        Variables:
+          ORDERS_TABLE: !Sub shop-${EnvironmentType}-orders
   ReturnsQueue:
     Type: AWS::SQS::Queue
     Properties:
       QueueName: !Sub shop-returns-${EnvironmentType}
+  ReturnsArchive:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: !Sub shop-returns-archive-${EnvironmentType}

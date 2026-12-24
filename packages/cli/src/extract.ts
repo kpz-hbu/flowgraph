@@ -20,6 +20,7 @@ function exportTable(files: string[]): ExportEntry[] {
     const r = readData<ResourcesReport>(f);
     if (!Array.isArray(r?.exports)) throw new UsageError(`--exports ${f}: not the output of flowgraph resources`);
     for (const x of r.exports) {
+      if (x.grants && x.logical_id) { out.push({ name: x.name, repo: r.repo, id: '', key: '', type: null, node_name: '', resource: { provider: 'aws', type: 'AWS::IAM::Role' }, role: { logical_id: x.logical_id, grants: x.grants } }); continue; }
       const row = r.resources.find(y => y.logical_id === x.logical_id);
       if (!x.key || !row?.node) continue;
       const { stack: _s, logical_id: _l, ...resource } = row.node.resource;

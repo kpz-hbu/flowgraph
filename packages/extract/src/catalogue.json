@@ -63,7 +63,7 @@
     "AWS::Serverless::LayerVersion": "layer",
     "AWS::CloudWatch::Alarm": "alarm",
     "AWS::CloudWatch::CompositeAlarm": "alarm",
-    "AWS::CDK::Metadata": "CDK metadata",
+    "AWS::CDK::Metadata": "CDK metadata", "AWS::CloudFormation::Stack": "nested stack (its template is read on its own)", "AWS::Events::Archive": "event archive", "AWS::ApiGateway::Authorizer": "authorizer", "AWS::ApiGatewayV2::Authorizer": "authorizer", "AWS::ApiGateway::DomainName": "custom domain", "AWS::ApiGateway::BasePathMapping": "custom domain", "AWS::ApiGatewayV2::DomainName": "custom domain", "AWS::ApiGatewayV2::ApiMapping": "custom domain", "AWS::Route53::RecordSet": "DNS record", "AWS::Route53::RecordSetGroup": "DNS record", "AWS::CertificateManager::Certificate": "certificate", "AWS::Cognito::UserPool": "authentication configuration", "AWS::Cognito::UserPoolClient": "authentication configuration", "AWS::Cognito::UserPoolResourceServer": "authentication configuration", "AWS::Cognito::UserPoolDomain": "authentication configuration",
     "AWS::Lambda::EventSourceMapping": "drawn as an edge (links)",
     "AWS::Lambda::EventInvokeConfig": "drawn as an edge (links)",
     "AWS::Events::Rule": "drawn as an edge (links)",

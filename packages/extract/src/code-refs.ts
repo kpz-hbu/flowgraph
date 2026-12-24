@@ -152,7 +152,7 @@ export function codeRefs(repoPath: string, opts: { handlers?: string[]; access?:
         const grant: Grant | undefined = named && spec ? fn.grants.find(g => actionMatches(g.actions, spec.iam, c.operation) && g.resources.some(r => sameEnd(r.end, named))) : undefined;
         // the grant's endpoint can be better resolved (an import of another repository's resource) than the variable's text
         const granted = grant?.resources.find(r => sameEnd(r.end, named))?.end;
-        const target = granted?.key === named?.key && granted?.resource ? granted : named;
+        const target = granted && granted.key === named?.key ? granted : named;
         call.target = target;
         call.signals = { sdk: true, env: !!env, iam: !!grant };
         if (env && grant && target && spec) {

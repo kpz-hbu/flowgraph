@@ -65,7 +65,13 @@ export function access(t: Template, opts: { codeMap?: CodeMap[] } = {}): AccessR
     }
     if (r.Type === 'AWS::Serverless::Function') for (const pol of asArray(p.Policies)) f.grants.push(...policyGrants(t, pol, t.line(pol) ?? t.line(p, 'Policies')));
     const role = t.refOf(p.Role);
+    const imported = isObj(p.Role) && 'Fn::ImportValue' in p.Role ? t.importedRole(t.str(p.Role['Fn::ImportValue']) ?? '') : null;
     if (role?.logical_id && t.typeOf(role.logical_id) === 'AWS::IAM::Role') { f.role = role.logical_id; f.grants.push(...roleGrants(t, role.logical_id)); }
+    else if (imported) {
+      // the role is defined and exported by another repository: its grants, with evidence there, and their resources resolved here
+      f.role = `${imported.repo}:${imported.logical_id}`;
+      f.grants.push(...imported.grants.map(g => ({ ...g, source: `imported-role:${imported.repo}/${imported.logical_id}`, resources: g.resources.map(r => !r.text?.includes('<import:') ? r : { text: t.resolveImports(r.text), end: t.importEnd(r.text) ?? r.end }) })));
+    }
     else if (p.Role !== undefined && !role?.logical_id) f.role = t.str(p.Role) ?? 'unknown';
     functions.push(f);
   }
@@ -122,7 +128,7 @@ function policyGrants(t: Template, pol: Json, line: number): Grant[] {
   });
 }
 
-function roleGrants(t: Template, role: string): Grant[] {
+export function roleGrants(t: Template, role: string): Grant[] {
   const out: Grant[] = [];
   const rp = t.props(role);
   for (const pol of asArray(rp.Policies)) if (isObj(pol)) out.push(...statements(t, pol.PolicyDocument, `role:${role}`));

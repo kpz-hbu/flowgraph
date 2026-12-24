@@ -112,6 +112,8 @@ export interface ExportEntry {
   /** As `resources` prints it, with `<stack>` for the exporting stack's name. */
   name: string; repo: string;
   id: string; key: string; type: string | null; resource: NodeResource; node_name: string;
+  /** For an exported IAM role: its logical id and grants, as `resources` prints them. */
+  role?: { logical_id: string; grants: import('./access.ts').Grant[] };
 }
 
 /**
@@ -120,7 +122,7 @@ export interface ExportEntry {
  */
 export function resolveExport(table: ExportEntry[], name: string): { id: string; name: string; type: string | null; key: string; resource: NodeResource } | null {
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const hits = table.filter(e => new RegExp('^' + e.name.split('<stack>').map(esc).join('.+') + '$').test(name));
+  const hits = table.filter(e => !e.role && new RegExp('^' + e.name.split('<stack>').map(esc).join('.+') + '$').test(name));
   const pick = hits.length === 1 ? hits : hits.filter(e => name.startsWith(e.repo + '-'));
   const keys = new Set(pick.map(e => e.key));
   if (keys.size !== 1) return null;
@@ -168,6 +170,8 @@ export class Template {
 
   private envNames: RegExp | null;
   private exportTable: ExportEntry[];
+  /** Node ids given to resolved imports, so two resources with the same id in different repositories stay apart. */
+  private importIds = new Map<string, string>();
 
   constructor(file: string, repo?: Repo, opts: { stack?: string; env?: string[]; exports?: ExportEntry[] } = {}) {
     this.exportTable = opts.exports ?? [];
@@ -190,6 +194,37 @@ export class Template {
     if (this.sam) this.applyGlobals();
     this.stack = opts.stack ?? samStack(this.abs, this.repo) ?? defaultStack(this);
     if (this.sam) this.findImplicit();
+  }
+
+  private importId(id: string, key: string): string {
+    const taken = (c: string) => [...this.importIds].some(([k, v]) => v === c && k !== key) || Object.keys(this.resources).some(r => this.nodeId(r) === c);
+    if (this.importIds.has(key)) return this.importIds.get(key)!;
+    let c = id;
+    if (taken(c)) c = snake(key.split(':').pop()!);
+    for (let i = 2; taken(c); i++) c = `${snake(key.split(':').pop()!)}_${i}`;
+    this.importIds.set(key, c);
+    return c;
+  }
+
+  /** An IAM role another repository exports under this import name, with its grants. */
+  importedRole(name: string): { repo: string; logical_id: string; grants: import('./access.ts').Grant[] } | null {
+    const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hits = this.exportTable.filter(e => e.role && new RegExp('^' + e.name.split('<stack>').map(esc).join('.+') + '$').test(name));
+    const pick = hits.length === 1 ? hits : hits.filter(e => name.startsWith(e.repo + '-'));
+    if (pick.length !== 1) return null;
+    return { repo: pick[0]!.repo, logical_id: pick[0]!.role!.logical_id, grants: pick[0]!.role!.grants };
+  }
+
+  /** The resource an `<import:name>` in text (as another template wrote it) names, when the export is known. */
+  importEnd(text: string): End | null {
+    const m = /<import:((?:[^<>]|<[^<>]*>)+)>/.exec(text);
+    const x = m ? resolveExport(this.exportTable, m[1]!) : null;
+    return x ? { id: this.importId(x.id, x.key), name: x.name, type: x.type, key: x.key, import: m![1]!, external: true, resource: x.resource } : null;
+  }
+
+  /** `<import:name>` in text, as another template wrote it, replaced by the physical name of the export when it is known. */
+  resolveImports(text: string): string {
+    return text.replace(/<import:((?:[^<>]|<[^<>]*>)+)>/g, (m, n: string) => resolveExport(this.exportTable, n)?.resource.physical_name ?? m);
   }
 
   /** Rule 6: account ids become <acct>; the environment names given with --env become <env>. */
@@ -399,7 +434,7 @@ export class Template {
         const n = this.str(v['Fn::ImportValue']);
         if (!n) return null;
         const x = resolveExport(this.exportTable, n);
-        if (x) return { id: x.id, name: x.name, type: x.type, key: x.key, import: n, external: true, resource: x.resource };
+        if (x) return { id: this.importId(x.id, x.key), name: x.name, type: x.type, key: x.key, import: n, external: true, resource: x.resource };
         return { id: snake(n), name: n, type: null, import: n, external: true };
       }
       if ('Fn::Sub' in v) {
@@ -418,11 +453,17 @@ export class Template {
   private refByText(s: string | undefined): End | null {
     if (!s) return null;
     const arn = endFromArn(s);
-    if (arn) return this.localByKey(arn) ?? arn;
+    if (arn) return this.localByKey(arn) ?? this.exportByKey(arn) ?? arn;
     const q = /^https:\/\/sqs\.[^/]+\.amazonaws\.com\/[^/]+\/([^/]+)$/.exec(s);
     if (q) { const e = { ...externalEnd('sqs_queue', q[1]!) }; return this.localByKey(e) ?? e; }
     for (const id of Object.keys(this.resources)) if (this.physicalName(id) === s && catalogue.resources[this.typeOf(id) ?? '']) return this.endFor(id);
     return null;
+  }
+  /** The node another repository exports under this key (with --exports), so one resource keeps one id. */
+  exportByKey(e: End): End | null {
+    if (!e.key) return null;
+    const x = this.exportTable.find(x => !x.role && x.key === e.key);
+    return x ? { id: this.importId(x.id, x.key), name: x.node_name, type: x.type, key: x.key, external: true, resource: x.resource } : null;
   }
   private localByKey(e: End): End | null {
     if (!e.key) return null;
