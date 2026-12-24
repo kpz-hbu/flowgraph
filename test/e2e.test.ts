@@ -4,7 +4,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { Browser } from 'playwright';
-import { cli, root } from './helpers.ts';
+import { checkText, transform } from '@flowgraph/core';
+import { cli, read, root } from './helpers.ts';
 import { diagramShot, launch, offlinePage, pixelRatio, ready, serve } from './browser.ts';
 
 const tmp = root + 'test/.tmp/e2e/';
@@ -14,6 +15,11 @@ beforeAll(async () => { rmSync(tmp, { recursive: true, force: true }); mkdirSync
 afterAll(async () => { await b?.close(); });
 
 describe('M6 · the extracted fixture graph', () => {
+  it('draws both rule DLQs of the merged bus as tags under it', () => {
+    const v = transform(checkText(read(graph), graph).graph!);
+    expect(v.tags.shop_bus).toEqual(['receipt_rule_dlq', 'fulfilment_rule_dlq']);
+    expect(v.nodes.filter(n => n.base.endsWith('_rule_dlq')).map(n => n.drawn)).toEqual(['tag', 'tag']);
+  });
   it('passes check with no errors or warnings', () => {
     const r = cli(['check', graph]);
     expect(r.json()).toMatchObject({ errors: [], warnings: [] });

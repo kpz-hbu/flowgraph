@@ -75,8 +75,9 @@ export async function layout(g: SourceGraph, view: ViewGraph, mode: string, elk:
   const tagOf = view.tags, chipsOf = view.chips;
   const tagS = (id: string) => tagSize(nb.get(id)!.name);
   const cw = (id: string) => chipWidth(chipText(g, nb.get(id)!));
-  const W = (n: ViewNode) => Math.max(size.get(n.id)!.width, tagOf[n.id] ? tagS(tagOf[n.id]!).width : 0, chipsOf[n.id] ? CHIP_INDENT + Math.max(...chipsOf[n.id]!.map(cw)) : 0);
-  const H = (n: ViewNode) => size.get(n.id)!.height + (tagOf[n.id] ? tagS(tagOf[n.id]!).height + 8 : 0) + (chipsOf[n.id] ? 6 + chipsOf[n.id]!.length * CHIP_STEP - 4 : 0);
+  const tagsH = (id: string) => (tagOf[id] ?? []).reduce((h, t) => h + tagS(t).height + 8, 0);
+  const W = (n: ViewNode) => Math.max(size.get(n.id)!.width, ...(tagOf[n.id] ?? []).map(t => tagS(t).width), chipsOf[n.id] ? CHIP_INDENT + Math.max(...chipsOf[n.id]!.map(cw)) : 0);
+  const H = (n: ViewNode) => size.get(n.id)!.height + tagsH(n.id) + (chipsOf[n.id] ? 6 + chipsOf[n.id]!.length * CHIP_STEP - 4 : 0);
 
   const base = { ...DEFAULT_ELK, ...(g.layout?.elk ?? {}) };
   const row = { ...DEFAULT_ELK_ROW, ...(g.layout?.elk_row ?? {}) };
@@ -138,13 +139,13 @@ export async function layout(g: SourceGraph, view: ViewGraph, mode: string, elk:
   // tags and chips under their owners
   for (const id of [...L.order]) {
     const c = L.boxes[id]!;
-    let yy = c.y + c.bh + 6;
-    const d = tagOf[id];
-    if (d) {
+    let yy = c.y + c.bh + 6, ty = c.y + c.bh + 8;
+    for (const d of tagOf[id] ?? []) {
       const t = tagS(d);
-      L.boxes[d] = { id: d, drawn: 'tag', owner: id, x: c.x, y: c.y + c.bh + 8, width: c.width, height: t.height, bh: t.height, lines: t.lines };
+      L.boxes[d] = { id: d, drawn: 'tag', owner: id, x: c.x, y: ty, width: c.width, height: t.height, bh: t.height, lines: t.lines };
       L.order.push(d);
-      yy = c.y + c.bh + 8 + t.height + 6;
+      ty += t.height + 8;
+      yy = ty - 2;
     }
     for (const k of chipsOf[id] ?? []) {
       L.boxes[k] = { id: k, drawn: 'chip', owner: id, x: c.x + CHIP_INDENT, y: yy, width: cw(k), height: CHIP_HEIGHT, bh: CHIP_HEIGHT, lines: [] };

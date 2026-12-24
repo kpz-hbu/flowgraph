@@ -36,7 +36,8 @@ export interface ViewGraph {
   /** Chips under each owner, in edge order. */
   chips: Record<string, string[]>;
   /** The tag under each owner. */
-  tags: Record<string, string>;
+  /** Tags under each owner, in edge order: an owner can have several DLQs. */
+  tags: Record<string, string[]>;
 }
 
 /** What the filters left visible. Edges are source indexes. */
@@ -115,8 +116,8 @@ export function transform(g: SourceGraph, vis?: Visible): ViewGraph {
   }
   const kept = edges.filter(e => !hidden.has(e));
 
-  // 5 · Attach: a node whose type has attach: owner and exactly one inbound failure edge becomes a tag.
-  const tags: Record<string, string> = {};
+  // 5 · Attach: a node whose type has attach: owner and exactly one inbound failure edge becomes a tag; an owner can carry several.
+  const tags: Record<string, string[]> = {};
   const inFail = new Map<string, ViewEdge[]>();
   for (const e of kept) if (failure(g.edges[e.i]!)) inFail.set(e.to, [...(inFail.get(e.to) ?? []), e]);
   for (const v of nodes) {
@@ -124,8 +125,8 @@ export function transform(g: SourceGraph, vis?: Visible): ViewGraph {
     const f = inFail.get(v.id);
     if (f?.length !== 1) continue;
     const owner = nb.get(f[0]!.from)!;
-    if (owner.drawn !== 'node' || tags[owner.id]) continue;
-    v.drawn = 'tag'; v.owner = owner.id; tags[owner.id] = v.id;
+    if (owner.drawn !== 'node') continue;
+    v.drawn = 'tag'; v.owner = owner.id; (tags[owner.id] ??= []).push(v.id);
   }
   for (const e of kept) {
     const a = nb.get(e.from)!, b = nb.get(e.to)!;
