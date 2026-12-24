@@ -40,7 +40,7 @@ register('build', {
     const html = await buildPage(g, d, { elk, theme: str(a.flags.theme), icons: iconsFor(g, file) });
     mkdirSync(dirname(resolve(out)), { recursive: true });
     writeFileSync(out, html);
-    process.stdout.write(JSON.stringify({ ok: true, out, bytes: Buffer.byteLength(html), nodes: d.view.nodes.length, edges: d.view.edges.length }) + '\n');
+    process.stdout.write(JSON.stringify({ ok: true, out, bytes: Buffer.byteLength(html), nodes: g.nodes.length, edges: g.edges.length, drawn: { boxes: d.view.nodes.length, copies: d.view.nodes.filter(n => n.form !== 'node').length } }) + '\n');
     return 0;
   },
 });

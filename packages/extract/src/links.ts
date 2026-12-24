@@ -8,7 +8,8 @@ export interface Link {
   from: End;
   to: End;
   kind: string;
-  label: string;
+  /** Left out when the template gives no label. */
+  label?: string;
   confidence: 'declared';
   /** Which template construct states the link. */
   source: string;
@@ -40,12 +41,12 @@ export function links(t: Template): LinksReport {
     const evidence = ev ?? t.evidence(line);
     const prev = out.get(k);
     if (prev) {
-      if (label && !prev.label.split(' · ').includes(label)) prev.label = prev.label ? `${prev.label} · ${label}` : label;
+      if (label && !(prev.label ?? '').split(' · ').includes(label)) prev.label = prev.label ? `${prev.label} · ${label}` : label;
       for (const [a, vs] of Object.entries(attrs ?? {})) prev.attrs = { ...prev.attrs, [a]: [...new Set([...(prev.attrs?.[a] ?? []), ...vs])] };
       if (!prev.evidence.some(e => e.path === evidence.path && e.line === evidence.line)) prev.evidence.push(evidence);
       return;
     }
-    out.set(k, { from, to, kind, label, confidence: 'declared', source, ...(attrs && Object.keys(attrs).length ? { attrs } : {}), evidence: [evidence], edge: null as never });
+    out.set(k, { from, to, kind, ...(label ? { label } : {}), confidence: 'declared', source, ...(attrs && Object.keys(attrs).length ? { attrs } : {}), evidence: [evidence], edge: null as never });
   };
   const self = (id: string) => t.endFor(id);
   /** The bus a rule or event listens on; `line` names it, for the node of a bus another repository defines. */

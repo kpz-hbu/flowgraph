@@ -10,6 +10,7 @@
     "s3_bucket": { "label": "S3 bucket", "short": "Bucket", "icon": "s3", "color": "t-s3", "role": "store", "copy": "per_use" },
     "eventbridge_bus": { "label": "EventBridge bus", "icon": "eb", "color": "t-bus", "role": "bus" },
     "api": { "label": "API", "icon": "apigw", "color": "t-api", "role": "compute" },
+    "kinesis_stream": { "label": "Kinesis stream", "icon": "kinesis", "color": "t-kinesis", "role": "queue" },
     "sns_topic": { "label": "SNS topic", "icon": "sns", "color": "t-sns", "role": "bus" },
     "external": { "label": "External", "icon": "ext", "color": "t-ext", "role": "external" }
   },
@@ -41,6 +42,7 @@
     "AWS::ApiGatewayV2::Api": { "type": "api", "name": "Name", "key": "aws:apigateway:http-api:{name}" },
     "AWS::Serverless::Api": { "type": "api", "name": "Name", "key": "aws:apigateway:rest-api:{name}" },
     "AWS::Serverless::HttpApi": { "type": "api", "name": "Name", "key": "aws:apigateway:http-api:{name}" },
+    "AWS::Kinesis::Stream": { "type": "kinesis_stream", "name": "Name", "key": "aws:kinesis:stream:{name}" },
     "AWS::SNS::Topic": { "type": "sns_topic", "dead_letter_type": "dlq", "name": "TopicName", "key": "aws:sns:topic:{name}" }
   },
   "ignored": {
@@ -103,7 +105,8 @@
     "dynamodb": { "type": "dynamodb_table", "key": "aws:dynamodb:table:{name}" },
     "s3": { "type": "s3_bucket", "key": "aws:s3:bucket:{name}" },
     "events": { "type": "eventbridge_bus", "key": "aws:events:event-bus:{name}" },
-    "states": { "type": "step_function", "key": "aws:states:state-machine:{name}" }
+    "states": { "type": "step_function", "key": "aws:states:state-machine:{name}" },
+    "kinesis": { "type": "kinesis_stream", "key": "aws:kinesis:stream:{name}" }
   },
   "sdk": {
     "dynamodb": { "type": "dynamodb_table", "kind": "data_read_write", "params": ["TableName"], "iam": "dynamodb" },
@@ -113,7 +116,7 @@
     "eventbridge": { "type": "eventbridge_bus", "kind": "eventbridge_event", "params": ["EventBusName"], "iam": "events" },
     "lambda": { "type": "lambda", "kind": "invocation_or_api_call", "params": ["FunctionName"], "iam": "lambda" },
     "sfn": { "type": "step_function", "kind": "invocation_or_api_call", "params": ["stateMachineArn"], "iam": "states" },
-    "kinesis": { "type": null, "kind": "kinesis_stream", "params": ["StreamName", "StreamARN"], "iam": "kinesis" }
+    "kinesis": { "type": "kinesis_stream", "kind": "kinesis_stream", "params": ["StreamName", "StreamARN"], "iam": "kinesis" }
   },
   "sdk_aliases": {
     "dynamodb": ["dynamodb", "client-dynamodb", "lib-dynamodb"],
@@ -139,8 +142,8 @@
     "EventBridgePutEventsPolicy": { "param": "EventBusName", "type": "eventbridge_bus", "actions": ["events:PutEvents"] },
     "LambdaInvokePolicy": { "param": "FunctionName", "type": "lambda", "actions": ["lambda:InvokeFunction"] },
     "StepFunctionsExecutionPolicy": { "param": "StateMachineName", "type": "step_function", "actions": ["states:StartExecution"] },
-    "KinesisStreamReadPolicy": { "param": "StreamName", "type": null, "actions": ["kinesis:GetRecords", "kinesis:GetShardIterator"] },
-    "KinesisCrudPolicy": { "param": "StreamName", "type": null, "actions": ["kinesis:PutRecord", "kinesis:PutRecords", "kinesis:GetRecords"] }
+    "KinesisStreamReadPolicy": { "param": "StreamName", "type": "kinesis_stream", "actions": ["kinesis:GetRecords", "kinesis:GetShardIterator"] },
+    "KinesisCrudPolicy": { "param": "StreamName", "type": "kinesis_stream", "actions": ["kinesis:PutRecord", "kinesis:PutRecords", "kinesis:GetRecords"] }
   },
   "env_placeholders": {
     "parameters": "^(env|environment|envname|environmentname|stage|stagename|deployenv|deploymentenvironment)$",

@@ -18,6 +18,8 @@ export interface CoverageReport {
   /** meta.extraction.coverage as written in the graph, and whether it matches these counts. */
   declared?: { resources_seen: number; resources_mapped: number; gaps: number };
   counts_match?: boolean;
+  /** What to do when the graph's coverage counts are missing or stale. ok does not depend on them: it is about unexplained resources only. */
+  next?: string;
   /** The same counts per repository, to copy into each partial file's meta.extraction.coverage. */
   by_repo: Record<string, Counts>;
   items: CoverageItem[];
@@ -64,10 +66,14 @@ export function coverage(g: SourceGraph, scans: ScanReport[]): CoverageReport {
   for (const r of [...new Set(items.map(i => i.repo))]) by_repo[r] = counts(items.filter(i => i.repo === r));
   const declared = g.meta?.extraction?.coverage;
   const unexplained = items.filter(i => i.status === 'unexplained');
+  const match = declared ? declared.resources_seen === seen && declared.resources_mapped === mapped && declared.gaps === gapCount : undefined;
+  const next = match ? undefined
+    : `meta.extraction.coverage ${declared ? 'differs from these counts' : 'is missing'}: copy by_repo[<repo>] into each partial file's meta.extraction.coverage, merge again and rerun coverage`;
   return {
     ok: unexplained.length === 0,
     resources_seen: seen, resources_mapped: mapped, gaps: gapCount, ignored: items.filter(i => i.status === 'ignored').length, unexplained,
-    ...(declared ? { declared, counts_match: declared.resources_seen === seen && declared.resources_mapped === mapped && declared.gaps === gapCount } : {}),
+    ...(declared ? { declared, counts_match: match } : {}),
+    ...(next ? { next } : {}),
     by_repo,
     items,
   };

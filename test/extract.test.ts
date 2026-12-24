@@ -10,7 +10,7 @@ const tmp = root + 'test/.tmp/extract/';
 beforeAll(() => { rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp, { recursive: true }); });
 
 interface End { id: string; name: string; type: string | null; logical_id?: string; key?: string; external?: boolean }
-interface Link { from: End; to: End; kind: string; label: string; source: string; attrs?: Record<string, string[]>; evidence: { path: string; line: number; source: string; quote: string }[]; edge: { from: string; to: string; confidence: string } }
+interface Link { from: End; to: End; kind: string; label?: string; source: string; attrs?: Record<string, string[]>; evidence: { path: string; line: number; source: string; quote: string }[]; edge: { from: string; to: string; confidence: string } }
 
 const run = (args: string[]) => {
   const r = cli(args);
@@ -43,14 +43,15 @@ describe('criterion 5 · links: every SAM event type', () => {
     ['Api', 'public_api', 'api_request', 'GET /items/{id}'],
     ['Api (implicit API)', 'serverless_rest_api', 'api_request', 'GET /health'],
     ['HttpApi (implicit API)', 'serverless_http_api', 'api_request', 'POST /items'],
-    ['Schedule', 'every_event_function_nightly', 'schedule', ''],
-    ['ScheduleV2', 'every_event_function_hourly', 'schedule', ''],
+    ['Schedule', 'every_event_function_nightly', 'schedule', undefined],
+    ['ScheduleV2', 'every_event_function_hourly', 'schedule', undefined],
     ['EventBridgeRule', 'items_bus', 'eventbridge_event', 'source=demo.items'],
     ['CloudWatchEvent (default bus)', 'default_event_bus', 'eventbridge_event', 'source=aws.ec2'],
   ])('%s', (_name, from, kind, label) => {
     const l = find(ls, from, fn, kind);
     expect(l, `${from} -> ${fn}`).toBeDefined();
     expect(l!.label).toBe(label);
+    if (label === undefined) expect(Object.keys(l!)).not.toContain('label');
     expect(l!.edge.confidence).toBe('declared');
     expect(l!.evidence[0]!.source).toBe('template');
   });
@@ -239,12 +240,16 @@ describe('scan', () => {
     const s = run(['scan', 'fixtures/cfn/shop-ops']).data;
     expect(s.repo).toBe('shop-ops');
     expect(s.files).toEqual([
-      { path: 'cdk.out/ShopOpsStack.template.json', format: 'cloudformation', resources: 6, via: 'cdk.out' },
+      { path: 'cdk.out/ShopOpsStack.template.json', format: 'cloudformation', resources: 6, via: 'cdk.out', env_names: ['prod'] },
       { path: 'infra/alerts.tf', format: 'unsupported', tool: 'terraform', reason: 'Terraform is not read by the extractor' },
       { path: 'reports/cdk.json', format: 'unsupported', tool: 'cdk', reason: 'CDK app with no synthesized cdk.out committed; CDK apps are never run' },
     ]);
     expect(run(['scan', 'fixtures/cfn/shop-checkout']).data.files).toEqual([{ path: 'template.yaml', format: 'sam', resources: 14 }]);
     expect(run(['scan', 'fixtures/cfn/parsers']).data.counts).toEqual({ sam: 1, cloudformation: 0, 'state-machine': 1, unsupported: 0 });
+  });
+  it('lists environment names a template spells inside names, for --env', () => {
+    expect(run(['scan', 'fixtures/cfn/shop-ops']).data.env_names).toEqual(['prod']);
+    expect(run(['scan', 'fixtures/cfn/shop-checkout']).data.env_names).toEqual([]);
   });
   it('exits non-zero on a path that is not a folder', () => {
     expect(cli(['scan', 'fixtures/cfn/missing']).code).toBe(1);
@@ -269,8 +274,10 @@ describe('resources', () => {
     ]);
   });
   it('a type outside the catalogue has no node type but still a key', () => {
-    const r = tool('resources', 'infra/fulfilment.template.json', 'shop-fulfilment').resources;
-    expect(r.find((x: { logical_id: string }) => x.logical_id === 'StockStream')).toMatchObject({ node_type: null, key: 'aws:kinesis:stream:shop-<env>-stock' });
+    const r = tool('resources', 'template.yaml', 'parsers').resources;
+    expect(r.find((x: { logical_id: string }) => x.logical_id === 'Users')).toMatchObject({ node_type: null, key: 'aws:cognito:user-pool:parsers/Users' });
+    const ff = tool('resources', 'infra/fulfilment.template.json', 'shop-fulfilment').resources;
+    expect(ff.find((x: { logical_id: string }) => x.logical_id === 'StockStream')).toMatchObject({ node_type: 'kinesis_stream', key: 'aws:kinesis:stream:shop-<env>-stock' });
   });
   it('exits non-zero on a file that is not a template', () => {
     expect(cli(['resources', 'examples/shop-orders.yaml']).code).toBe(1);
@@ -478,8 +485,13 @@ describe('coverage', () => {
     writeFileSync(tmp + 'ff.yaml', stringify(g));
     const r = run(['coverage', tmp + 'ff.yaml', scanTo('shop-fulfilment')]).data;
     expect(r.items.find((i: { logical_id: string }) => i.logical_id === 'CustomersTable')).toMatchObject({ status: 'gap', reason: 'drawn in the checkout graph' });
-    expect(r.unexplained).toEqual([expect.objectContaining({ logical_id: 'StockStream', reason: 'type AWS::Kinesis::Stream is not in the catalogue; map it to a node or list it as a gap' })]);
+    expect(r.unexplained).toEqual([expect.objectContaining({ logical_id: 'StockStream', reason: 'not in the graph' })]);
+    const p = graphFor('parsers', 'template.yaml', ['Users']);
+    writeFileSync(tmp + 'parsers.yaml', stringify(p));
+    const pr = run(['coverage', tmp + 'parsers.yaml', scanTo('parsers')]).data;
+    expect(pr.unexplained).toContainEqual(expect.objectContaining({ logical_id: 'Users', reason: 'type AWS::Cognito::UserPool is not in the catalogue; map it to a node or list it as a gap' }));
     expect(r.counts_match).toBe(false);
+    expect(r.next).toContain('copy by_repo[<repo>]');
   });
   it('matches nodes by key when they have no logical id from this template', () => {
     const g = graphFor('shop-checkout', 'template.yaml');
@@ -551,7 +563,7 @@ describe('schema', () => {
   it('prints the JSON Schema, the catalogue and the authoring guide', () => {
     const r = run(['schema']).data;
     expect(r.schema.$schema).toContain('2020-12');
-    expect(Object.keys(r.catalogue.node_types)).toEqual(['lambda', 'step_function', 'sqs_queue', 'dlq', 'dynamodb_table', 's3_bucket', 'eventbridge_bus', 'api', 'sns_topic', 'external']);
+    expect(Object.keys(r.catalogue.node_types)).toEqual(['lambda', 'step_function', 'sqs_queue', 'dlq', 'dynamodb_table', 's3_bucket', 'eventbridge_bus', 'api', 'kinesis_stream', 'sns_topic', 'external']);
     expect(r.guide).toContain('# Writing an extracted flowgraph/v1 file');
     expect(Object.keys(run(['schema', '--only', 'guide']).data)).toEqual(['guide']);
     expect(cli(['schema', '--only', 'nope']).code).toBe(2);
