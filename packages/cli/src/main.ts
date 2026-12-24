@@ -9,6 +9,9 @@ export const VERSION: string = pkg.version;
 
 export interface Args { _: string[]; flags: Record<string, string | boolean | string[]> }
 
+/** Flags that never take a value, so `serve --open graphs/` keeps `graphs/` as a path. */
+export const BOOLEAN_FLAGS = new Set(['open', 'dark', 'text', 'force', 'allow-remote']);
+
 export function parseArgs(argv: string[]): Args {
   const out: Args = { _: [], flags: {} };
   for (let i = 0; i < argv.length; i++) {
@@ -19,7 +22,7 @@ export function parseArgs(argv: string[]): Args {
       const k = eq > 0 ? a.slice(2, eq) : a.slice(2);
       let v: string | boolean = true;
       if (eq > 0) v = a.slice(eq + 1);
-      else if (argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('-')) v = argv[++i]!;
+      else if (!BOOLEAN_FLAGS.has(k) && argv[i + 1] !== undefined && !argv[i + 1]!.startsWith('-')) v = argv[++i]!;
       const prev = out.flags[k];
       out.flags[k] = prev === undefined ? v : Array.isArray(prev) ? [...prev, String(v)] : [String(prev), String(v)];
     } else if (a === '-o') out.flags.o = argv[++i] ?? '';

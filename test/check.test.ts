@@ -48,3 +48,11 @@ describe('flowgraph check CLI', () => {
     expect(cli(['check']).code).toBe(2);
   });
 });
+
+describe('argument parsing', () => {
+  it('a boolean flag before a path leaves the path positional', () => {
+    const r = cli(['check', '--text', 'examples/shop-orders.yaml']);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('0 errors, 0 warnings');
+  });
+});
