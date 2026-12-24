@@ -386,6 +386,40 @@ describe('code-refs', () => {
   });
 });
 
+describe('code in a build folder, wrapper libraries and imports from another repository', () => {
+  const exportsOf = tmp + 'checkout.resources.json';
+  const ret = (extra: string[] = []) => tool('access', 'template.yaml', 'shop-returns', ['--exports', exportsOf, ...extra]);
+  beforeAll(() => writeFileSync(exportsOf, run(['resources', 'fixtures/cfn/shop-checkout/template.yaml', '--root', 'fixtures/cfn/shop-checkout']).stdout));
+  it('an EnvironmentType parameter renders as <env>', () => {
+    const r = tool('resources', 'template.yaml', 'shop-returns').resources;
+    expect(r.map((x: { physical_name: string }) => x.physical_name)).toEqual(['shop-returns-<env>', 'shop-returns-<env>']);
+  });
+  it('access reports a missing code path, and --code-map reads the source folder instead', () => {
+    expect(ret().functions[0]).toMatchObject({ code: null, code_uri: 'build/returns/dist' });
+    expect(ret(['--code-map', 'build/*/dist=code/*/src']).functions[0]).toMatchObject({ code: 'code/returns/src', code_uri: 'build/returns/dist', code_mapped_from: 'build/*/dist=code/*/src' });
+  });
+  it('--exports resolves an import of another repository\'s export to its resource', () => {
+    const g = ret().functions[0].grants.find((x: { actions: string[] }) => x.actions.includes('dynamodb:GetItem'));
+    expect(g.resources[0]).toMatchObject({ text: 'arn:aws:dynamodb:<region>:<acct>:table/shop-<env>-orders', end: { key: 'aws:dynamodb:table:shop-<env>-orders' } });
+    expect(tool('access', 'template.yaml', 'shop-returns').functions[0].grants[0].resources[0].text).toContain('<import:shop-<env>-orders-table>');
+  });
+  it('--sdk-wrapper turns wrapper classes built on an environment variable into calls, and follows every import', () => {
+    const acc = tmp + 'returns.access.json';
+    writeFileSync(acc, JSON.stringify(ret(['--code-map', 'build/*/dist=code/*/src'])));
+    const plain = run(['code-refs', 'fixtures/cfn/shop-returns', '--access', acc]).data;
+    expect(plain.handlers[0].files).toEqual(['code/returns/src/function.py', 'code/returns/src/returns/adapters/orders.py', 'code/returns/src/returns/adapters/queue.py']);
+    expect(plain.inferred).toEqual([]);
+    const r = run(['code-refs', 'fixtures/cfn/shop-returns', '--access', acc, '--sdk-wrapper', 'shoplib_ddb=dynamodb', '--sdk-wrapper', 'shoplib_sqs=sqs']).data;
+    expect(r.handlers[0].calls.map((c: { service: string; via: string; resource: { env: string } }) => [c.service, c.via, c.resource.env])).toEqual([['dynamodb', 'shoplib_ddb', 'ORDERS_TABLE'], ['sqs', 'shoplib_sqs', 'RETURNS_QUEUE_URL']]);
+    expect(r.inferred.map(({ edge: e }: { edge: { from: string; to: string; kind: string; label: string } }) => `${e.from}>${e.to} ${e.kind} ${e.label}`)).toEqual([
+      'returns_function>shop_env_orders data_read_write GetItem, UpdateItem',
+      'returns_function>returns_queue sqs_message SendMessage',
+    ]);
+    expect(r.external[0].node).toMatchObject({ key: 'aws:dynamodb:table:shop-<env>-orders', resource: { type: 'AWS::DynamoDB::Table' } });
+    expect(cli(['code-refs', 'fixtures/cfn/shop-returns', '--sdk-wrapper', 'shoplib_ddb']).code).toBe(2);
+  });
+});
+
 describe('sfn', () => {
   it('lists states and the resource each task calls, through Parallel and Map', () => {
     const r = run(['sfn', 'fixtures/cfn/parsers/template.yaml', '--root', 'fixtures/cfn/parsers']).data;

@@ -12,6 +12,10 @@ export interface FunctionAccess {
   handler: string | null; runtime: string | null;
   /** Code folder relative to the repository root; 'inline' for inline code; null when it is not in the repository. */
   code: string | null;
+  /** The template's code path when it is not in the repository (often uncommitted build output); --code-map can map it. */
+  code_uri?: string;
+  /** The --code-map rule that gave `code`. */
+  code_mapped_from?: string;
   role?: string;
   env: EnvVar[];
   grants: Grant[];
@@ -30,7 +34,17 @@ function entropy(s: string) {
 export const looksSecret = (name: string, value: string) =>
   SECRET_NAME.test(name) || (value.length >= 24 && !/[<\s]/.test(value) && /\d/.test(value) && /[A-Za-z]/.test(value) && entropy(value) > 4);
 
-export function access(t: Template): AccessReport {
+// --code-map build/<x>/dist=code/<x>/src (with * for <x>): a missing code path matching the left side is read from the right.
+export interface CodeMap { from: string; to: string }
+export function parseCodeMap(rules: string[]): CodeMap[] {
+  return rules.map(r => {
+    const i = r.indexOf('=');
+    if (i <= 0) throw new Error(`--code-map ${r}: expected <from>=<to>, e.g. build/*/dist=code/*/src`);
+    return { from: r.slice(0, i).replace(/^\.\//, '').replace(/\/$/, ''), to: r.slice(i + 1).replace(/^\.\//, '').replace(/\/$/, '') };
+  });
+}
+
+export function access(t: Template, opts: { codeMap?: CodeMap[] } = {}): AccessReport {
   const functions: FunctionAccess[] = [];
   for (const [id, r] of Object.entries(t.resources)) {
     if (r.Type !== 'AWS::Lambda::Function' && r.Type !== 'AWS::Serverless::Function') continue;
@@ -38,7 +52,7 @@ export function access(t: Template): AccessReport {
     const end = t.endFor(id);
     const f: FunctionAccess = {
       logical_id: id, id: t.nodeId(id), name: end.name, key: end.key ?? null,
-      handler: t.str(p.Handler) ?? null, runtime: t.str(p.Runtime) ?? null, code: codeDir(t, id, r),
+      handler: t.str(p.Handler) ?? null, runtime: t.str(p.Runtime) ?? null, ...codeDir(t, id, r, opts.codeMap ?? []),
       env: [], grants: [],
     };
     const vars = isObj(p.Environment) && isObj(p.Environment.Variables) ? p.Environment.Variables : {};
@@ -58,14 +72,24 @@ export function access(t: Template): AccessReport {
   return { template: t.path, repo: t.repo.repo, ...(t.repo.commit ? { commit: t.repo.commit } : {}), stack: t.stack, functions };
 }
 
-function codeDir(t: Template, id: string, r: Obj): string | null {
+function codeDir(t: Template, id: string, r: Obj, map: CodeMap[]): Pick<FunctionAccess, 'code' | 'code_uri' | 'code_mapped_from'> {
   const p = t.props(id);
-  if (p.InlineCode !== undefined || (isObj(p.Code) && p.Code.ZipFile !== undefined)) return 'inline';
+  if (p.InlineCode !== undefined || (isObj(p.Code) && p.Code.ZipFile !== undefined)) return { code: 'inline' };
   const meta = isObj(r.Metadata) ? r.Metadata : {};
   const local = typeof meta['aws:asset:path'] === 'string' ? meta['aws:asset:path'] : typeof p.CodeUri === 'string' ? p.CodeUri : typeof p.Code === 'string' ? p.Code : undefined;
-  if (local === undefined) return null;
+  if (local === undefined) return { code: null };
   const abs = resolve(dirname(t.abs), local);
-  return existsSync(abs) ? relPath(t.repo, abs) : null;
+  if (existsSync(abs)) return { code: relPath(t.repo, abs) };
+  const rel = relPath(t.repo, abs);
+  for (const m of map) {
+    const re = new RegExp('^' + m.from.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('([^/]+)') + '$');
+    const hit = re.exec(rel);
+    if (!hit) continue;
+    let k = 1;
+    const mapped = m.to.replace(/\*/g, () => hit[k++] ?? '');
+    if (existsSync(resolve(t.repo.root, mapped))) return { code: mapped, code_uri: rel, code_mapped_from: `${m.from}=${m.to}` };
+  }
+  return { code: null, code_uri: rel };
 }
 
 function resourceEnd(t: Template, v: Json | undefined, type: string | null): { text: string | null; end: End | null } {

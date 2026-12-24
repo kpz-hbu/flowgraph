@@ -13,14 +13,19 @@ export interface SdkCall {
   client: string;
   /** The argument that names the resource, and where its value comes from. */
   resource: { param: string; expr: string; env?: string; literal?: string } | null;
+  /** Set when the call is a wrapper class built on a resource (--sdk-wrapper); its operations are not known. */
+  via?: string;
 }
+
+/** Wrapper library module (`ervive2_lib_ddb_helper`) to the catalogue service its classes call. */
+export type Wrappers = Record<string, string>;
 
 export interface CodePlugin {
   id: string;
   /** Lambda runtimes this plugin reads, e.g. /^python/. */
   runtimes: RegExp;
   extensions: string[];
-  scan(text: string): SdkCall[];
+  scan(text: string, wrappers?: Wrappers): SdkCall[];
 }
 
 export const plugins: CodePlugin[] = [python, javascript];

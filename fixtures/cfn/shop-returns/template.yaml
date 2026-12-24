@@ -1,0 +1,36 @@
+# Made-up repository: a returns handler whose code is copied from code/<fn>/src into build/<fn>/dist by its
+# install script (not committed), that reads the checkout repository's orders table through a wrapper library,
+# and whose grant names the table through an import of the checkout stack's export.
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Parameters:
+  EnvironmentType:
+    Type: String
+    AllowedPattern: ^(dev|prod)$
+Resources:
+  ReturnsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub shop-returns-${EnvironmentType}
+      Runtime: python3.13
+      Handler: function.handler
+      CodeUri: ./build/returns/dist
+      Environment:
+        Variables:
+          ORDERS_TABLE: !Sub shop-${EnvironmentType}-orders
+          RETURNS_QUEUE_URL: !Ref ReturnsQueue
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource: !Sub
+                - arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${Table}
+                - Table: !ImportValue
+                    Fn::Sub: shop-${EnvironmentType}-orders-table
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt ReturnsQueue.Arn
+  ReturnsQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub shop-returns-${EnvironmentType}

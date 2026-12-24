@@ -107,6 +107,27 @@ export const relPath = (repo: Repo, abs: string) => relative(repo.root, abs).spl
 export interface Evidence { repo: string; commit?: string; path: string; line: number; source: 'template' | 'code' | 'config' | 'docs'; quote: string }
 
 /** A reference from one value to something a template or ARN names. */
+/** An export another repository's template declares (from its `resources` output), used to resolve Fn::ImportValue. */
+export interface ExportEntry {
+  /** As `resources` prints it, with `<stack>` for the exporting stack's name. */
+  name: string; repo: string;
+  id: string; key: string; type: string | null; resource: NodeResource; node_name: string;
+}
+
+/**
+ * The export an import names. `<stack>` matches any stack name; when several exports match, the one whose repository
+ * name starts the import wins; when that is still ambiguous, the import stays unresolved.
+ */
+export function resolveExport(table: ExportEntry[], name: string): { id: string; name: string; type: string | null; key: string; resource: NodeResource } | null {
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hits = table.filter(e => new RegExp('^' + e.name.split('<stack>').map(esc).join('.+') + '$').test(name));
+  const pick = hits.length === 1 ? hits : hits.filter(e => name.startsWith(e.repo + '-'));
+  const keys = new Set(pick.map(e => e.key));
+  if (keys.size !== 1) return null;
+  const e = pick[0]!;
+  return { id: e.id, name: e.node_name, type: e.type, key: e.key, resource: e.resource };
+}
+
 export interface End {
   /** Suggested node id (snake_case of the logical id, or of the name). */
   id: string;
@@ -146,8 +167,10 @@ export class Template {
   private dlqTargets: Set<string> | null = null;
 
   private envNames: RegExp | null;
+  private exportTable: ExportEntry[];
 
-  constructor(file: string, repo?: Repo, opts: { stack?: string; env?: string[] } = {}) {
+  constructor(file: string, repo?: Repo, opts: { stack?: string; env?: string[]; exports?: ExportEntry[] } = {}) {
+    this.exportTable = opts.exports ?? [];
     const envs = (opts.env ?? []).filter(Boolean).map(e => e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     this.envNames = envs.length ? new RegExp(`(?<![A-Za-z0-9])(?:${envs.join('|')})(?![A-Za-z0-9])`, 'g') : null;
     this.abs = resolve(file);
@@ -260,7 +283,13 @@ export class Template {
         return Array.isArray(list) && Number.isInteger(i) ? this.str(list[i], depth + 1) : undefined;
       }
       case 'Fn::If': return Array.isArray(arg) ? this.str(arg[1], depth + 1) : undefined; // first branch; see DECISIONS
-      case 'Fn::ImportValue': { const n = this.str(arg, depth + 1); return n ? `<import:${n}>` : undefined; }
+      case 'Fn::ImportValue': {
+        const n = this.str(arg, depth + 1);
+        if (!n) return undefined;
+        // an export of a known table, queue … renders as its physical name, so ARNs and names built from it resolve
+        const x = resolveExport(this.exportTable, n);
+        return x?.resource.physical_name ?? `<import:${n}>`;
+      }
       case 'Fn::FindInMap': {
         if (!Array.isArray(arg)) return undefined;
         const [m, a, b] = arg.map(x => this.str(x, depth + 1));
@@ -368,7 +397,10 @@ export class Template {
       if ('Fn::If' in v && Array.isArray(v['Fn::If'])) return this.refOf(v['Fn::If'][1], depth + 1);
       if ('Fn::ImportValue' in v) {
         const n = this.str(v['Fn::ImportValue']);
-        return n ? { id: snake(n), name: n, type: null, import: n, external: true } : null;
+        if (!n) return null;
+        const x = resolveExport(this.exportTable, n);
+        if (x) return { id: x.id, name: x.name, type: x.type, key: x.key, import: n, external: true, resource: x.resource };
+        return { id: snake(n), name: n, type: null, import: n, external: true };
       }
       if ('Fn::Sub' in v) {
         const arg = v['Fn::Sub'];

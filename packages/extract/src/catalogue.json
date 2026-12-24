@@ -146,7 +146,7 @@
     "KinesisCrudPolicy": { "param": "StreamName", "type": "kinesis_stream", "actions": ["kinesis:PutRecord", "kinesis:PutRecords", "kinesis:GetRecords"] }
   },
   "env_placeholders": {
-    "parameters": "^(env|environment|envname|environmentname|stage|stagename|deployenv|deploymentenvironment)$",
+    "parameters": "^(env|environment|envname|envtype|environmentname|environmenttype|stage|stagename|stagetype|deployenv|deploymentenvironment)$",
     "pseudo": { "AWS::AccountId": "<acct>", "AWS::Region": "<region>", "AWS::Partition": "aws", "AWS::URLSuffix": "amazonaws.com", "AWS::StackName": "<stack>", "AWS::StackId": "<stack-id>", "AWS::NoValue": "" }
   },
   "secret_names": "(secret|password|passwd|token|api_?key|private_?key|credential|auth)"

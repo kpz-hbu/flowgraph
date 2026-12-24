@@ -1,6 +1,6 @@
 // Python handlers using boto3: clients, resources (Table, Bucket), and the calls made on them.
 import { catalogue } from '../catalogue.ts';
-import { balanced, lineAt, pascal, serviceOf, stripComments, type CodePlugin, type SdkCall } from './index.ts';
+import { balanced, lineAt, pascal, serviceOf, stripComments, type CodePlugin, type SdkCall, type Wrappers } from './index.ts';
 
 const ENV = String.raw`os\.(?:environ\[\s*['"](\w+)['"]\s*\]|environ\.get\(\s*['"](\w+)['"][^)]*\)|getenv\(\s*['"](\w+)['"][^)]*\))`;
 const envIn = (expr: string) => { const m = new RegExp(ENV).exec(expr); return m ? m[1] ?? m[2] ?? m[3] : undefined; };
@@ -11,7 +11,7 @@ export const python: CodePlugin = {
   id: 'python-boto3',
   runtimes: /^python/,
   extensions: ['.py'],
-  scan(source: string): SdkCall[] {
+  scan(source: string, wrappers: Wrappers = {}): SdkCall[] {
     const text = stripComments(source, 'hash');
     const env = new Map<string, string>();       // variable -> environment variable
     const literal = new Map<string, string>();   // variable -> string literal
@@ -58,6 +58,44 @@ export const python: CodePlugin = {
       }
       calls.push({ line, service: svc, operation: pascal(method), client, resource });
     }
+    calls.push(...wrapperCalls(text, wrappers, resolveExpr));
     return calls;
   },
 };
+
+/** Classes from a wrapper module, or classes in this file built on them, constructed with a resource from the environment. */
+function wrapperCalls(text: string, wrappers: Wrappers, resolveExpr: (e: string) => { expr: string; env?: string; literal?: string }): SdkCall[] {
+  const mods = Object.keys(wrappers);
+  if (!mods.length) return [];
+  const classes = new Map<string, { service: string; module: string }>();
+  for (const m of text.matchAll(/^\s*from\s+([\w.]+)\s+import\s+(\([^)]*\)|[^\n]+)/gm)) {
+    const mod = mods.find(x => m[1] === x || m[1]!.startsWith(x + '.'));
+    if (!mod) continue;
+    for (const name of m[2]!.replace(/[()]/g, '').split(',').map(x => x.trim().split(/\s+as\s+/).pop()!.trim()).filter(Boolean)) classes.set(name, { service: wrappers[mod]!, module: mod });
+  }
+  for (const m of text.matchAll(/^\s*import\s+([\w.]+)(?:\s+as\s+(\w+))?/gm)) {
+    const mod = mods.find(x => m[1] === x || m[1]!.startsWith(x + '.'));
+    if (mod) classes.set(m[2] ?? m[1]!, { service: wrappers[mod]!, module: mod });
+  }
+  if (!classes.size) return [];
+  // subclasses in this file inherit the service
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const m of text.matchAll(/^\s*class\s+(\w+)\s*\(([^)]*)\)/gm)) {
+      if (classes.has(m[1]!)) continue;
+      const base = m[2]!.split(',').map(b => b.trim()).map(b => classes.get(b) ?? classes.get(b.split('.')[0]!)).find(Boolean);
+      if (base) { classes.set(m[1]!, base); grew = true; }
+    }
+  }
+  const out: SdkCall[] = [];
+  const names = [...classes.keys()].map(n => n.replace(/[.]/g, '\\.')).join('|');
+  for (const m of text.matchAll(new RegExp(String.raw`(?<![\w.])(${names})(?:\.\w+)?\s*\(`, 'g'))) {
+    if (/^\s*class\s/.test(text.slice(text.lastIndexOf('\n', m.index!) + 1, m.index!))) continue;
+    const args = balanced(text, m.index! + m[0].length - 1);
+    const em = new RegExp(String.raw`(?:(\w+)\s*=\s*)?(${ENV})`).exec(args);
+    if (!em) continue;
+    const c = classes.get(m[1]!)!;
+    out.push({ line: lineAt(text, m.index!), service: c.service, operation: '*', client: m[1]!, resource: { param: em[1] ?? 'name', ...resolveExpr(em[2]!) }, via: c.module });
+  }
+  return out;
+}
